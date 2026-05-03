@@ -1,0 +1,106 @@
+[build-system]
+requires = ["setuptools>=61.0", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lauren-guards"
+dynamic = ["version"]
+description = "Batteries-included authentication and authorization guards for the Lauren web framework — Basic, Bearer, JWT, OAuth2 introspection, API key, session cookie, role/scope authorization, CSRF, IP allowlist."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+authors = [{name = "Platform Engineering Team"}]
+keywords = [
+    "lauren",
+    "guards",
+    "authentication",
+    "authorization",
+    "auth",
+    "jwt",
+    "oauth2",
+    "csrf",
+    "rbac",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
+]
+dependencies = [
+    "lauren>=1.0.0",
+]
+
+[project.optional-dependencies]
+# Hashing — bcrypt-by-default; argon2 optional.
+bcrypt = ["bcrypt>=4.0"]
+argon2 = ["argon2-cffi>=23.0"]
+# JWT validation. ``cryptography`` is needed for RS256/ES256 verification;
+# pure ``HSxxx`` (HMAC) symmetric tokens work without it.
+jwt = ["pyjwt>=2.8", "cryptography>=41.0"]
+# OAuth2 token introspection (RFC 7662) and JWKS fetching.
+http = ["httpx>=0.27"]
+# Convenience bundle.
+all = [
+    "bcrypt>=4.0",
+    "argon2-cffi>=23.0",
+    "pyjwt>=2.8",
+    "cryptography>=41.0",
+    "httpx>=0.27",
+]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "bcrypt>=4.0",
+    "argon2-cffi>=23.0",
+    "pyjwt>=2.8",
+    "cryptography>=41.0",
+    "httpx>=0.27",
+]
+
+[project.urls]
+Documentation = "https://lauren-framework.dev/guards/"
+Source = "https://github.com/your-org/lauren-guards"
+Changelog = "https://github.com/your-org/lauren-guards/blob/main/CHANGELOG.md"
+
+[tool.setuptools_scm]
+fallback_version = "0.1.0"
+
+[tool.setuptools.packages.find]
+include = ["lauren_guards*"]
+
+[tool.setuptools.package-data]
+lauren_guards = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-m 'not benchmark'"
+filterwarnings = [
+    "ignore::pytest.PytestDeprecationWarning",
+]
+markers = [
+    "benchmark: mark a test as a benchmark (excluded from default run)",
+]
+
+[tool.ruff.lint]
+ignore = ["E741"]
+
+[tool.uv.sources]
+lauren = { path = "../lauren-framework", editable = true }
+
+[dependency-groups]
+dev = [
+    "nox>=2026.4.10",
+    "ruff>=0.6",
+]
