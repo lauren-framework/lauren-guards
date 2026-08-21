@@ -8,8 +8,6 @@ integration tests (under ``tests/integration/``) drive a real
 
 from __future__ import annotations
 
-from typing import Iterable
-
 from lauren import ExecutionContext, Request
 from lauren.types import ClientInfo, Headers, ServerInfo
 

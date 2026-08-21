@@ -34,5 +34,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `IS_PUBLIC_KEY` constant and `@public` decorator — opt-out metadata key for routes that bypass all guards.
 - All guard factories return `@injectable(scope=Scope.SINGLETON)` classes so the DI container manages their lifecycle.
 
-[Unreleased]: https://github.com/your-org/lauren-guards/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/your-org/lauren-guards/releases/tag/v0.1.0
+[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/lauren-framework/lauren-guards/releases/tag/v0.1.0

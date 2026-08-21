@@ -1,13 +1,35 @@
 name: Release
 
+# Publish pipeline for tagged releases.
+#
+# Flow (all triggered by pushing a tag like `v1.2.3`):
+#   1. build       — build sdist + wheel, validate with `twine check`
+#   2. testpypi    — TestPyPI dry-run upload (OIDC trusted publishing)
+#   3. publish     — final PyPI upload via OIDC trusted publishing
+#
+# Setup required once, out of band:
+#   * Create the `pypi` environment at
+#     Settings → Environments (no protection rules needed).
+#   * Add a trusted publisher on PyPI:
+#     https://pypi.org/manage/account/publishing/
+#     (Owner: lauren-framework, Repository: lauren-guards,
+#      Workflow: release.yml, Environment: pypi)
+#   * Optionally repeat for TestPyPI (Environment: testpypi) to enable the
+#     dry-run gate. The dry-run can be skipped per-repo with the variable
+#     `TESTPYPI_DRYRUN=false` (Settings → Secrets and variables → Actions).
+
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*"
 
 permissions:
-  id-token: write  # required for OIDC Trusted Publishing
   contents: read
+  id-token: write  # required for OIDC Trusted Publishing (both PyPI and TestPyPI)
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -16,21 +38,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # full history for setuptools-scm
+          fetch-depth: 0  # full history for setuptools-scm versioning
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
       - run: uv tool install nox
-      - run: nox -s build
+      - name: Build wheel + sdist
+        run: nox -s build
+      - name: Validate distributions (twine check)
+        run: nox -s build_check
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
 
+  testpypi:
+    # TestPyPI "dry-run": proves the package uploads end-to-end before the
+    # real release. Uses the same artifact, so what PyPI gets is identical.
+    # Disable per-repo with the Actions variable TESTPYPI_DRYRUN=false.
+    name: TestPyPI dry-run
+    needs: build
+    if: vars.TESTPYPI_DRYRUN != 'false'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/lauren-guards/
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true  # safe to re-run the tag: don't error on dupes
+
   publish:
     name: Publish to PyPI
+    needs: [build, testpypi]
+    # Block on a failed dry-run, but still publish when the dry-run was
+    # skipped (TESTPYPI_DRYRUN=false) rather than treating the skip as a gate.
+    if: ${{ !cancelled() && needs.testpypi.result != 'failure' }}
     runs-on: ubuntu-latest
-    needs: build
     environment:
       name: pypi
       url: https://pypi.org/project/lauren-guards/

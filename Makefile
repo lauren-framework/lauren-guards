@@ -1,4 +1,4 @@
-.PHONY: help install test test-unit test-integration build build-check clean release-test
+.PHONY: help install test test-unit test-integration coverage build build-check clean release-test
 
 help:
 	@echo "lauren-guards — make targets"
@@ -7,6 +7,7 @@ help:
 	@echo "  make test             run the full test suite"
 	@echo "  make test-unit        run only unit tests"
 	@echo "  make test-integration run only integration tests"
+	@echo "  make coverage         run the full suite under coverage (enforces >90% gate)"
 	@echo "  make build            build wheel + sdist into dist/"
 	@echo "  make build-check      run twine check on built artifacts"
 	@echo "  make clean            remove build/test artifacts"
@@ -23,6 +24,9 @@ test-unit:
 
 test-integration:
 	pytest tests/integration/ -q
+
+coverage:
+	pytest tests --cov=lauren_guards --cov-branch --cov-fail-under=90 --ignore=tests/benchmarks -q
 
 build: clean
 	python -m build

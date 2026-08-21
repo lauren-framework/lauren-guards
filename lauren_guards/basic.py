@@ -25,9 +25,16 @@ from __future__ import annotations
 
 import base64
 import binascii
-from typing import Any, Awaitable, Callable
+from typing import Awaitable, Callable
 
-from lauren import ExecutionContext, Request, Response, Scope, exception_handler, injectable
+from lauren import (
+    ExecutionContext,
+    Request,
+    Response,
+    Scope,
+    exception_handler,
+    injectable,
+)
 from lauren.exceptions import UnauthorizedError
 
 from ._common import AuthUser, _resolve_verifier, _set_user
@@ -39,9 +46,7 @@ from ._common import AuthUser, _resolve_verifier, _set_user
 #   header) but don't match a real user — i.e. wrong password.
 # * raises any exception to signal "treat as 401" (the guard catches and
 #   re-raises as ``UnauthorizedError``).
-BasicVerifier = Callable[
-    [str, str], Awaitable["AuthUser | None"] | "AuthUser | None"
-]
+BasicVerifier = Callable[[str, str], Awaitable["AuthUser | None"] | "AuthUser | None"]
 
 
 # Stash the configured realm on the request so an upstream exception

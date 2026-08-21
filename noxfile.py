@@ -58,7 +58,6 @@ nox.options.stop_on_first_error = False
 def tests(session: nox.Session) -> None:
     """Run the full test suite (unit + integration)."""
     session.install("-e", ".[dev]")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or ["-q", "--ignore=tests/benchmarks"]
     session.run("pytest", *args)
 
@@ -67,7 +66,6 @@ def tests(session: nox.Session) -> None:
 def tests_unit(session: nox.Session) -> None:
     """Run only unit tests under tests/unit/."""
     session.install("-e", ".[dev]")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or ["-q"]
     session.run("pytest", str(TESTS_DIR / "unit"), *args)
 
@@ -76,7 +74,6 @@ def tests_unit(session: nox.Session) -> None:
 def tests_integration(session: nox.Session) -> None:
     """Run only integration tests under tests/integration/."""
     session.install("-e", ".[dev]")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or ["-q"]
     session.run("pytest", str(TESTS_DIR / "integration"), *args)
 
@@ -90,27 +87,28 @@ def benchmark(session: nox.Session) -> None:
         nox -s benchmark
     """
     session.install("-e", ".[dev]", "pytest-benchmark>=4.0")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or [str(TESTS_DIR / "benchmarks"), "-v"]
     session.run("pytest", *args)
 
 
 @nox.session(python=PRIMARY_PYTHON)
 def coverage(session: nox.Session) -> None:
-    """Run tests under coverage and print a terminal summary."""
+    """Run the full test suite under coverage and enforce the coverage gate.
+
+    The >90% threshold and branch measurement come from ``[tool.coverage]``
+    in ``pyproject.toml`` (``fail_under = 90``), so a single source of truth
+    drives both local runs and CI.
+    """
     session.install("-e", ".[dev]", "coverage[toml]", "pytest-cov")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or [
-        "tests/unit",
-        "--cov-report=term-missing",
-    ]
-    session.run(
-        "pytest",
+        "tests",
         "--cov=lauren_guards",
         "--cov-branch",
-        *args,
+        "--cov-report=term-missing",
+        "--ignore=tests/benchmarks",
         "-q",
-    )
+    ]
+    session.run("pytest", *args)
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +120,7 @@ def lint(session: nox.Session) -> None:
 
     Use ``nox -s lint -- --fix`` to auto-fix.
     """
-    session.install("ruff>=0.6")
+    session.install("ruff==0.15.22")
     extra = session.posargs or []
     session.run("ruff", "check", "lauren_guards", "tests", *extra)
     session.run(
@@ -133,7 +131,7 @@ def lint(session: nox.Session) -> None:
 @nox.session(python=PRIMARY_PYTHON, reuse_venv=True)
 def format(session: nox.Session) -> None:  # noqa: A001
     """Auto-format the codebase with ruff."""
-    session.install("ruff>=0.6")
+    session.install("ruff==0.15.22")
     session.run("ruff", "format", "lauren_guards", "tests")
     session.run("ruff", "check", "--fix", "lauren_guards", "tests")
 
@@ -142,7 +140,6 @@ def format(session: nox.Session) -> None:  # noqa: A001
 def typecheck(session: nox.Session) -> None:
     """Run mypy over the lauren_guards package."""
     session.install("-e", ".[dev]", "mypy>=1.10")
-    session.install("-e", str(ROOT.parent / "lauren-framework"))
     args = session.posargs or ["lauren_guards"]
     session.run("mypy", *args)
 

@@ -145,9 +145,7 @@ def _to_network(cidr: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
     try:
         return ipaddress.ip_network(cidr, strict=False)
     except ValueError as exc:
-        raise ValueError(
-            f"invalid CIDR / IP address {cidr!r}: {exc}"
-        ) from exc
+        raise ValueError(f"invalid CIDR / IP address {cidr!r}: {exc}") from exc
 
 
 def _addr_in(addr, networks: Iterable) -> bool:

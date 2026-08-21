@@ -51,9 +51,7 @@ class TestApiKeyQuery:
             verify=lambda k: AuthUser(id="u") if k == "v" else None,
             locations=["query"],
         )()
-        ctx = make_ctx(
-            build_request(raw_query_string=b"api_key=v&other=x")
-        )
+        ctx = make_ctx(build_request(raw_query_string=b"api_key=v&other=x"))
         assert await guard.can_activate(ctx) is True
 
 

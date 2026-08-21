@@ -79,9 +79,7 @@ def sign_cookie(session_id: str, *, secret: str | bytes) -> str:
     secret to invalidate every active cookie.
     """
     if _SEP in session_id:
-        raise ValueError(
-            f"session_id must not contain {_SEP!r}; got {session_id!r}"
-        )
+        raise ValueError(f"session_id must not contain {_SEP!r}; got {session_id!r}")
     key = secret.encode("utf-8") if isinstance(secret, str) else secret
     sig = hmac.new(key, session_id.encode("utf-8"), sha256).hexdigest()
     return f"{session_id}{_SEP}{sig}"
@@ -133,8 +131,13 @@ class SessionStore(Protocol):
     in-memory store guards everything with an ``asyncio.Lock``.
     """
 
-    async def create(self, *, user_id: str, data: dict[str, Any] | None = None,
-                     ttl_seconds: int | None = None) -> Session: ...
+    async def create(
+        self,
+        *,
+        user_id: str,
+        data: dict[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+    ) -> Session: ...
 
     async def get(self, session_id: str) -> Session | None: ...
 
@@ -163,9 +166,7 @@ class InMemorySessionStore:
         sid = generate_token(32)
         # Use ``is not None`` so a caller can pass ttl_seconds=0 to mean
         # "already expired" (useful for cookie-revocation flows).
-        expires_at = (
-            time.time() + ttl_seconds if ttl_seconds is not None else None
-        )
+        expires_at = time.time() + ttl_seconds if ttl_seconds is not None else None
         sess = Session(
             id=sid,
             user_id=user_id,
@@ -237,6 +238,7 @@ def session_cookie(
     cfg_realm = realm
 
     if user_builder is None:
+
         def _default_builder(sess: Session) -> AuthUser:
             return AuthUser(
                 id=sess.user_id,
@@ -245,6 +247,7 @@ def session_cookie(
                 claims=dict(sess.data),
                 credential_type="session",
             )
+
         cfg_builder = _resolve_verifier(_default_builder)
     else:
         cfg_builder = _resolve_verifier(user_builder)

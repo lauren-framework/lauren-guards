@@ -69,8 +69,9 @@ dev = [
 
 [project.urls]
 Documentation = "https://lauren-framework.dev/guards/"
-Source = "https://github.com/your-org/lauren-guards"
-Changelog = "https://github.com/your-org/lauren-guards/blob/main/CHANGELOG.md"
+Source = "https://github.com/lauren-framework/lauren-guards"
+Changelog = "https://github.com/lauren-framework/lauren-guards/blob/main/CHANGELOG.md"
+Issues = "https://github.com/lauren-framework/lauren-guards/issues"
 
 [tool.setuptools_scm]
 fallback_version = "0.1.0"
@@ -93,14 +94,29 @@ markers = [
     "benchmark: mark a test as a benchmark (excluded from default run)",
 ]
 
+[tool.coverage.run]
+branch = true
+source = ["lauren_guards"]
+
+[tool.coverage.report]
+skip_covered = false
+show_missing = true
+fail_under = 90
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
 [tool.ruff.lint]
 ignore = ["E741"]
 
-[tool.uv.sources]
-lauren = { path = "../lauren-framework", editable = true }
+[tool.ruff.lint.per-file-ignores]
+# Test files legitimately use `pytest.importorskip` before imports,
+# which places module-level imports after executable statements.
+"tests/**" = ["E402"]
 
 [dependency-groups]
 dev = [
     "nox>=2026.4.10",
-    "ruff>=0.6",
+    "ruff==0.15.22",
 ]

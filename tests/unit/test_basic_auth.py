@@ -14,9 +14,9 @@ from ..conftest import build_request, make_ctx
 
 
 def _auth_header(user: str, password: str) -> str:
-    return "Basic " + base64.b64encode(
-        f"{user}:{password}".encode("utf-8")
-    ).decode("ascii")
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode("utf-8")).decode(
+        "ascii"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -33,7 +33,9 @@ class TestBasicAuthHappyPath:
 
         guard = basic_auth(verify=verify)()
         ctx = make_ctx(
-            build_request(headers={"authorization": _auth_header("alice", "wonderland")})
+            build_request(
+                headers={"authorization": _auth_header("alice", "wonderland")}
+            )
         )
         assert await guard.can_activate(ctx) is True
         assert ctx.request.state.get("user").id == "alice"
@@ -81,7 +83,9 @@ class TestBasicAuthFailures:
 
     async def test_malformed_base64_raises_401(self):
         guard = basic_auth(verify=lambda u, p: None)()
-        ctx = make_ctx(build_request(headers={"authorization": "Basic !!!not-base64!!!"}))
+        ctx = make_ctx(
+            build_request(headers={"authorization": "Basic !!!not-base64!!!"})
+        )
         with pytest.raises(UnauthorizedError, match="malformed"):
             await guard.can_activate(ctx)
 
@@ -131,8 +135,6 @@ class TestBasicAuthFailures:
 
 class TestChallengeHandler:
     async def test_attaches_www_authenticate_header(self):
-        from lauren import Response
-
         request = build_request()
         request.state.set("_lauren_guards_basic_realm", "Acme Admin")
         handler = basic_auth_challenge_handler()

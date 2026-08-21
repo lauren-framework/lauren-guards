@@ -1,14 +1,14 @@
 # Basic Auth Guard
 
-`basic_auth(verify, *, realm)` — HTTP Basic authentication (RFC 7235).
+`basic_auth(*, verify, realm)` — HTTP Basic authentication (RFC 7617).
 
 ## Signature
 
 ```python
 def basic_auth(
-    verify: Callable[[str, str], AuthUser | None],
     *,
-    realm: str = "Restricted",
+    verify: Callable[[str, str], AuthUser | None],
+    realm: str = "lauren",
 ) -> type:
     ...
 ```
@@ -17,13 +17,13 @@ def basic_auth(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `verify` | callable | — | Receives `(username, password)`; return `AuthUser` to allow, `None` to reject. |
-| `realm` | `str` | `"Restricted"` | Realm in the `WWW-Authenticate` response header. |
+| `verify` | callable | — | Sync or async `(username, password) -> AuthUser \| None`. Return an `AuthUser` to allow, `None` to reject. |
+| `realm` | `str` | `"lauren"` | Realm used by `basic_auth_challenge_handler` for `WWW-Authenticate`. |
 
 ## Usage
 
 ```python
-from lauren import controller, get, module, use_guards, LaurenFactory
+from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren_guards import basic_auth, AuthUser
 
 USERS = {"admin": "secret", "alice": "hunter2"}
@@ -51,7 +51,7 @@ app = LaurenFactory.create(AppModule)
 
 ## Challenge Handler
 
-Pair with `basic_auth_challenge_handler` to emit a proper 401 + `WWW-Authenticate` header:
+The guard itself raises `UnauthorizedError` (401). Pair it with `basic_auth_challenge_handler` in `global_exception_handlers` to attach `WWW-Authenticate: Basic realm="...", charset="UTF-8"` to every 401 so browsers show the native credential dialog:
 
 ```python
 from lauren_guards import basic_auth_challenge_handler
@@ -62,8 +62,8 @@ app = LaurenFactory.create(
 )
 ```
 
-Without the challenge handler the default 403 Forbidden response is returned.
+The handler reads the realm the guard recorded on the request, falling back to `"lauren"`.
 
 ## Browser Prompt
 
-Browsers automatically show a username/password dialog when they receive a `401 + WWW-Authenticate: Basic realm="..."` response. This makes Basic Auth useful for quick admin areas without a login form.
+Browsers automatically show a username/password dialog when they receive a `401 + WWW-Authenticate: Basic realm="..."` response, which makes Basic auth useful for quick admin areas without a login form.

@@ -1,55 +1,63 @@
 # CSRF Guard
 
-`csrf(*, cookie_name, header_name)` — double-submit-cookie CSRF protection.
-
-## How It Works
-
-On every state-mutating request (POST/PUT/PATCH/DELETE) the guard:
-
-1. Reads the CSRF token from the cookie named `cookie_name`.
-2. Reads the same token from the request header named `header_name`.
-3. Raises `ForbiddenError` (403) if either is missing or they don't match.
-
-GET and HEAD requests are always allowed.
+`csrf(*, cookie_name, header_name, safe_methods)` — double-submit-cookie CSRF protection.
 
 ## Signature
 
 ```python
 def csrf(
     *,
-    cookie_name: str = "csrftoken",
-    header_name: str = "X-CSRFToken",
+    cookie_name: str = "lauren_csrf",
+    header_name: str = "x-csrf-token",
+    safe_methods: Iterable[str] = ("GET", "HEAD", "OPTIONS", "TRACE"),
 ) -> type:
     ...
 ```
 
+**Parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `cookie_name` | `str` | `"lauren_csrf"` | Cookie holding the CSRF token. |
+| `header_name` | `str` | `"x-csrf-token"` | Header the client must echo the token in. |
+| `safe_methods` | iterable | `("GET", "HEAD", "OPTIONS", "TRACE")` | Methods that are exempt from the check. |
+
+## How it works
+
+Double-submit cookie pattern:
+
+1. The server issues a random token in a cookie (`cookie_name`).
+2. On state-changing requests the client must echo the **same** value in
+   the configured header (`header_name`).
+3. The guard compares cookie and header values with a constant-time
+   comparison. Absent or mismatched pairs → `ForbiddenError` (403).
+
+Safe methods (no side effects) skip the check entirely.
+
 ## Usage
 
 ```python
+from lauren import controller, post, use_guards
 from lauren_guards import csrf
 
-CsrfGuard = csrf(cookie_name="csrftoken", header_name="X-CSRFToken")
+CsrfGuard = csrf()
 
-# Apply globally
-app = LaurenFactory.create(AppModule, global_guards=[CsrfGuard])
+@use_guards(CsrfGuard)
+@controller("/api")
+class ApiController:
+    @post("/transfer")
+    async def transfer(self) -> dict:
+        return {"ok": True}
 ```
 
-## Client Setup (JavaScript)
+The client must send the token back:
 
-```javascript
-// Read the CSRF cookie
-function getCookie(name) {
-    const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
-    return match ? decodeURIComponent(match[2]) : null;
-}
-
-// Include in every mutating request
-fetch('/api/items', {
-    method: 'POST',
-    headers: {
-        'Content-Type': 'application/json',
-        'X-CSRFToken': getCookie('csrftoken'),
-    },
-    body: JSON.stringify({ name: 'Widget' }),
-});
+```bash
+curl -X POST http://localhost:8000/api/transfer \
+  -H "Cookie: lauren_csrf=<token>" \
+  -H "X-CSRF-Token: <token>"
 ```
+
+Use it on any controller whose routes are authenticated via cookies (see
+[Session Cookie guard](../guards/session-cookie.md)) — cookie auth is
+what makes CSRF attacks possible in the first place.

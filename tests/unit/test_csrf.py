@@ -52,17 +52,13 @@ class TestCsrfStateChanging:
 
     async def test_only_cookie_blocks(self):
         guard = csrf()()
-        ctx = make_ctx(
-            build_request(method="POST", cookies={"lauren_csrf": "x"})
-        )
+        ctx = make_ctx(build_request(method="POST", cookies={"lauren_csrf": "x"}))
         with pytest.raises(ForbiddenError, match="missing"):
             await guard.can_activate(ctx)
 
     async def test_only_header_blocks(self):
         guard = csrf()()
-        ctx = make_ctx(
-            build_request(method="POST", headers={"x-csrf-token": "x"})
-        )
+        ctx = make_ctx(build_request(method="POST", headers={"x-csrf-token": "x"}))
         with pytest.raises(ForbiddenError):
             await guard.can_activate(ctx)
 

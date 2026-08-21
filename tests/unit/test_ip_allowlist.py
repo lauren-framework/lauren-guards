@@ -86,9 +86,7 @@ class TestIpAllowlistForwardedFor:
         ctx = make_ctx(
             build_request(
                 client_host="192.168.1.1",
-                headers={
-                    "x-forwarded-for": "203.0.113.42, 10.0.0.5, 192.168.1.1"
-                },
+                headers={"x-forwarded-for": "203.0.113.42, 10.0.0.5, 192.168.1.1"},
             )
         )
         assert await guard.can_activate(ctx) is True

@@ -34,6 +34,8 @@ that satisfies Lauren's :class:`~lauren.GuardProtocol` (defines
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .api_key import api_key
 from .authz import require_authenticated, require_roles, require_scopes
 from .basic import basic_auth, basic_auth_challenge_handler
@@ -65,17 +67,18 @@ try:
     from .jwt import jwt_bearer
 except ImportError:  # pragma: no cover - exercised when extra is absent
 
-    def jwt_bearer(*args, **kwargs):  # type: ignore[no-redef]
+    def jwt_bearer(*args, **kwargs):  # type: ignore[misc]
         raise ImportError(
             "jwt_bearer requires the 'pyjwt' (and optionally 'cryptography') "
             "package. Install with: pip install lauren-guards[jwt]"
         )
 
+
 try:
     from .oauth2 import oauth2_introspection
 except ImportError:  # pragma: no cover
 
-    def oauth2_introspection(*args, **kwargs):  # type: ignore[no-redef]
+    def oauth2_introspection(*args, **kwargs):  # type: ignore[misc]
         raise ImportError(
             "oauth2_introspection requires the 'httpx' package. "
             "Install with: pip install lauren-guards[http]"
@@ -95,8 +98,10 @@ IS_PUBLIC_KEY: str = "lauren-guards.authentication.is_public"
 @openapi_security({})
 class NullGuard:
     """A guard that does nothing and always allows access. Useful as a default or placeholder."""
+
     async def can_activate(self, _ctx):
         return True
+
 
 def public(f: Callable):
     """Decorator to mark a handler or controller as public (no auth required).
@@ -106,8 +111,7 @@ def public(f: Callable):
     """
     f = _set_metadata(IS_PUBLIC_KEY, True)(f)
     return use_guards(NullGuard)(f)
-    
-    
+
 
 try:
     from importlib.metadata import version as _version

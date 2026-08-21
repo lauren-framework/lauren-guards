@@ -38,7 +38,6 @@ guard works with any issuer:
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from typing import Any, Callable, Iterable
 
@@ -143,8 +142,10 @@ def jwt_bearer(
     cfg_algorithms = tuple(algorithms)
     cfg_issuer = issuer
     cfg_audience: tuple[str, ...] | None = (
-        (audience,) if isinstance(audience, str)
-        else tuple(audience) if audience is not None
+        (audience,)
+        if isinstance(audience, str)
+        else tuple(audience)
+        if audience is not None
         else None
     )
     cfg_leeway = int(leeway)
@@ -191,11 +192,13 @@ def jwt_bearer(
                     "jwt_bearer with jwks_url= requires the 'httpx' package. "
                     "Install with: pip install lauren-guards[http]"
                 ) from exc
+            assert cfg_jwks_url is not None  # JWKS path only
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(cfg_jwks_url)
                 resp.raise_for_status()
                 doc = resp.json()
             from jwt import PyJWK
+
             keys = {}
             for entry in doc.get("keys", []):
                 kid = entry.get("kid")
@@ -260,9 +263,7 @@ def jwt_bearer(
         request = ctx.request
         header = request.headers.get("authorization", "")
         if not header:
-            raise UnauthorizedError(
-                "missing JWT", detail={"realm": cfg_realm}
-            )
+            raise UnauthorizedError("missing JWT", detail={"realm": cfg_realm})
         scheme, _, token = header.partition(" ")
         if scheme.lower() != "bearer" or not token.strip():
             raise UnauthorizedError(

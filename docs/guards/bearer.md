@@ -1,15 +1,15 @@
 # Bearer Token Guard
 
-`bearer_token(verify, *, realm, scheme)` — validates HTTP Bearer tokens with a caller-supplied verifier function.
+`bearer_token(*, verify, realm, error_description)` — validates HTTP Bearer tokens with a caller-supplied verifier function.
 
 ## Signature
 
 ```python
 def bearer_token(
-    verify: Callable[[str], AuthUser | None] | Callable[[str], Awaitable[AuthUser | None]],
     *,
-    realm: str = "API",
-    scheme: str = "Bearer",
+    verify: Callable[[str], AuthUser | None] | Callable[[str], Awaitable[AuthUser | None]],
+    realm: str = "lauren",
+    error_description: bool = False,
 ) -> type:
     ...
 ```
@@ -18,16 +18,16 @@ def bearer_token(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `verify` | callable | — | Sync or async function receiving the raw token string; return `AuthUser` to allow, `None` to reject. |
-| `realm` | `str` | `"API"` | Realm value in the `WWW-Authenticate` header on rejection. |
-| `scheme` | `str` | `"Bearer"` | Authorization scheme to expect (case-insensitive). |
+| `verify` | callable | — | Sync or async `(token) -> AuthUser \| None`. Return an `AuthUser` to allow, `None` to reject. |
+| `realm` | `str` | `"lauren"` | Realm surfaced in error responses. |
+| `error_description` | `bool` | `False` | Include a short machine-readable reason in the `UnauthorizedError` detail (`missing_token`, `malformed_header`, `invalid_token`, `verifier_error`). |
 
 **Returns:** An `@injectable(scope=SINGLETON)` guard class.
 
 ## Usage
 
 ```python
-from lauren import controller, get, module, use_guards, LaurenFactory
+from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren_guards import bearer_token, AuthUser
 
 async def verify_token(token: str) -> AuthUser | None:
@@ -36,7 +36,7 @@ async def verify_token(token: str) -> AuthUser | None:
         return AuthUser(id="u1", roles=("viewer",), scopes=("read",))
     return None
 
-BearerGuard = bearer_token(verify=verify_token, realm="MyAPI")
+BearerGuard = bearer_token(verify=verify_token)
 
 @use_guards(BearerGuard)
 @controller("/api")
@@ -69,20 +69,9 @@ class ApiController:
 
 ## Rejection Behaviour
 
-When authentication fails the guard raises `UnauthorizedError` (HTTP 401) with a `WWW-Authenticate: Bearer realm="MyAPI"` header.
+When the token is missing, malformed, or rejected by `verify`, the guard raises `UnauthorizedError` (HTTP 401). The guard itself does **not** emit `WWW-Authenticate` — set `error_description=True` to include a reason in the error detail if your API needs it.
 
 ```bash
 curl -v http://localhost:8000/api/data
 # < HTTP/1.1 401 Unauthorized
-# < WWW-Authenticate: Bearer realm="MyAPI"
-```
-
-## Custom Scheme
-
-For non-standard auth schemes (e.g. `Token`):
-
-```python
-TokenGuard = bearer_token(verify=verify_token, scheme="Token")
-
-# Client sends: Authorization: Token my-value
 ```

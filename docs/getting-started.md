@@ -100,8 +100,10 @@ JwtGuard = jwt_bearer(
     jwks_url=os.environ.get("JWKS_URL", "https://auth.example.com/.well-known/jwks.json"),
     audience="my-api",
     issuer="https://auth.example.com/",
-    # jwt_bearer populates AuthUser from the JWT sub/scope claims by default;
-    # pass enrich_user= for custom enrichment from your own DB.
+    # jwt_bearer populates AuthUser from the JWT's sub/scope claims by
+    # default; pass role_claim=/scope_claim= (a claim name or callable)
+    # when roles/scopes live under non-standard claims, or read the user
+    # from your own DB inside the controller via request.state.user.
 )
 
 # ---------------------------------------------------------------------------

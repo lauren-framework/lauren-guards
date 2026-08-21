@@ -1,15 +1,17 @@
 # API Key Guard
 
-`api_key(verify, *, header, query_param)` — validates API keys delivered in request headers or query strings.
+`api_key(*, verify, locations, header_name, query_name, cookie_name)` — validates API keys delivered in configurable locations.
 
 ## Signature
 
 ```python
 def api_key(
-    verify: Callable[[str], AuthUser | None] | Callable[[str], Awaitable[AuthUser | None]],
     *,
-    header: str = "X-API-Key",
-    query_param: str | None = None,
+    verify: Callable[[str], AuthUser | None],
+    locations: Iterable[KeyLocation] = ("header",),  # "header" | "query" | "cookie"
+    header_name: str = "x-api-key",
+    query_name: str = "api_key",
+    cookie_name: str = "api_key",
 ) -> type:
     ...
 ```
@@ -18,14 +20,16 @@ def api_key(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `verify` | callable | — | Sync or async function receiving the key string; return `AuthUser` to allow, `None` to reject. |
-| `header` | `str` | `"X-API-Key"` | Header name to look for the key. |
-| `query_param` | `str \| None` | `None` | Query parameter name as fallback (e.g. `"api_key"`). |
+| `verify` | callable | — | Sync or async `(key) -> AuthUser \| None`. |
+| `locations` | iterable | `("header",)` | Where to look, in order. Permitted values: `"header"`, `"query"`, `"cookie"`. The first location yielding a non-empty value wins. |
+| `header_name` | `str` | `"x-api-key"` | Header name (when `"header"` is in `locations`). |
+| `query_name` | `str` | `"api_key"` | Query parameter name (when `"query"` is in `locations`). |
+| `cookie_name` | `str` | `"api_key"` | Cookie name (when `"cookie"` is in `locations`). |
 
 ## Usage
 
 ```python
-from lauren import controller, get, module, use_guards, LaurenFactory
+from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren_guards import api_key, AuthUser
 
 API_KEYS = {
@@ -36,11 +40,7 @@ API_KEYS = {
 def verify_key(key: str) -> AuthUser | None:
     return API_KEYS.get(key)
 
-ApiKeyGuard = api_key(
-    verify=verify_key,
-    header="X-API-Key",
-    query_param="api_key",  # also accept ?api_key=...
-)
+ApiKeyGuard = api_key(verify=verify_key)
 
 @use_guards(ApiKeyGuard)
 @controller("/v1")
@@ -59,26 +59,27 @@ app = LaurenFactory.create(AppModule)
 ## Client Usage
 
 ```bash
-# Via header (preferred)
+# Via header (preferred — default locations)
 curl -H "X-API-Key: key-abc123" http://localhost:8000/v1/data
+```
 
-# Via query string (less secure)
+To also accept query keys, list both locations:
+
+```python
+ApiKeyGuard = api_key(
+    verify=verify_key,
+    locations=("header", "query"),
+    query_name="api_key",
+)
+```
+
+```bash
 curl "http://localhost:8000/v1/data?api_key=key-abc123"
 ```
 
+> Prefer header or cookie locations: keys in query strings end up in access
+> logs at every hop.
+
 ## Key Rotation
 
-Since `verify` is a plain callable you can implement any lookup strategy — database, Redis cache, environment variables — without changing guard configuration:
-
-```python
-import redis
-
-r = redis.Redis()
-
-async def verify_key(key: str) -> AuthUser | None:
-    raw = await r.get(f"api_keys:{key}")
-    if raw is None:
-        return None
-    data = json.loads(raw)
-    return AuthUser(id=data["service_id"], scopes=tuple(data["scopes"]))
-```
+Since `verify` is a plain callable you can implement any lookup strategy — database, Redis cache, environment variables — without changing guard configuration.

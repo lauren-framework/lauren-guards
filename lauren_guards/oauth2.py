@@ -105,8 +105,10 @@ def oauth2_introspection(
     cfg_cache_seconds = max(0, int(cache_seconds))
     cfg_issuer = issuer
     cfg_audience: tuple[str, ...] | None = (
-        (audience,) if isinstance(audience, str)
-        else tuple(audience) if audience is not None
+        (audience,)
+        if isinstance(audience, str)
+        else tuple(audience)
+        if audience is not None
         else None
     )
     cfg_realm = realm
@@ -132,6 +134,7 @@ def oauth2_introspection(
 
         # Network call.
         import httpx
+
         async with httpx.AsyncClient(timeout=cfg_timeout) as client:
             resp = await client.post(
                 cfg_url,
@@ -162,9 +165,7 @@ def oauth2_introspection(
         request = ctx.request
         header = request.headers.get("authorization", "")
         if not header:
-            raise UnauthorizedError(
-                "missing token", detail={"realm": cfg_realm}
-            )
+            raise UnauthorizedError("missing token", detail={"realm": cfg_realm})
         scheme, _, token = header.partition(" ")
         if scheme.lower() != "bearer" or not token.strip():
             raise UnauthorizedError(
@@ -253,7 +254,7 @@ def oauth2_introspection(
         {
             "can_activate": can_activate,
             "__doc__": "OAuth 2.0 introspection guard configured by "
-                       "lauren_guards.oauth2_introspection().",
+            "lauren_guards.oauth2_introspection().",
             "_oauth2_introspection_config": {
                 "introspection_url": cfg_url,
                 "issuer": cfg_issuer,

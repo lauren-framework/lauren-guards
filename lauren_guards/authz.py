@@ -32,8 +32,6 @@ not the user's permissions.
 
 from __future__ import annotations
 
-from typing import Iterable
-
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import ForbiddenError, UnauthorizedError
 
@@ -69,7 +67,7 @@ def require_authenticated() -> type:
         {
             "can_activate": can_activate,
             "__doc__": "Require-authenticated guard configured by "
-                       "lauren_guards.require_authenticated().",
+            "lauren_guards.require_authenticated().",
         },
     )
     return injectable(scope=Scope.SINGLETON)(cls)

@@ -1,42 +1,53 @@
 # IP Allowlist Guard
 
-`ip_allowlist(*cidrs)` — restricts access to requests originating from specific IP addresses or CIDR ranges.
+`ip_allowlist(*, allow, trusted_proxies)` — restricts access to clients whose IP falls inside configured CIDR ranges.
 
 ## Signature
 
 ```python
-def ip_allowlist(*cidrs: str) -> type: ...
+def ip_allowlist(
+    *,
+    allow: Iterable[str],
+    trusted_proxies: Iterable[str] = (),
+) -> type:
+    ...
 ```
 
-**Parameters:** One or more CIDR strings (e.g. `"10.0.0.0/8"`) or exact IPs (e.g. `"192.168.1.5"`).
+**Parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `allow` | iterable | — | CIDR ranges or bare IPs, e.g. `"10.0.0.0/8"`, `"127.0.0.1"`. At least one required. |
+| `trusted_proxies` | iterable | `()` | CIDR ranges of your proxies, e.g. `"100.64.0.0/10"`. When non-empty, `X-Forwarded-For` is honoured for clients coming from trusted proxies. |
 
 ## Usage
 
 ```python
 from lauren_guards import ip_allowlist
 
-# Internal network only
-InternalGuard = ip_allowlist("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-
-# Specific IPs only
-OfficeGuard = ip_allowlist("203.0.113.10", "203.0.113.11")
-
-@use_guards(InternalGuard)
-@controller("/internal")
-class InternalController:
-    @get("/metrics")
-    async def metrics(self) -> dict:
-        return {"requests": 1234}
+InternalGuard = ip_allowlist(allow=["10.0.0.0/8", "192.168.1.0/24"])
 ```
 
-## Proxy Headers
-
-If your application sits behind a reverse proxy, configure the proxy to forward the real client IP in `X-Forwarded-For` or `X-Real-IP`. The guard reads `request.client.host` — ensure your proxy setup strips or rewrites these headers to prevent spoofing.
-
-## Loopback
-
-`127.0.0.1` and `::1` are NOT in any CIDR range by default. Add them explicitly for local development:
+With a trusted reverse proxy in front (load balancer / VPN):
 
 ```python
-DevGuard = ip_allowlist("127.0.0.1", "::1", "10.0.0.0/8")
+InternalGuard = ip_allowlist(
+    allow=["10.0.0.0/8"],
+    trusted_proxies=["100.64.0.0/10"],  # your proxy range
+)
 ```
+
+## How the IP is determined
+
+- With `trusted_proxies=()` (default) the guard uses the direct socket
+  peer address — `X-Forwarded-For` is **ignored**, so a client cannot spoof
+  its way past the allowlist.
+- With `trusted_proxies` set, the guard inspects `X-Forwarded-For` **only**
+  when the direct peer is within a trusted proxy range, and picks the
+  rightmost untrusted hop. This lets deployments behind a known proxy write
+  allowlists for the real client IP.
+
+## Behaviour
+
+A client whose effective IP is not in `allow` → `ForbiddenError` (403).
+Allowed clients pass through unchanged.

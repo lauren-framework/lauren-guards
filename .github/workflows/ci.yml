@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint
@@ -23,10 +30,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: your-org/lauren-framework
-          path: ../lauren-framework
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
@@ -42,15 +45,22 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: your-org/lauren-framework
-          path: ../lauren-framework
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv tool install nox
       - run: nox -s tests -p ${{ matrix.python-version }}
+
+  coverage:
+    name: Coverage (>= 90%)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv tool install nox
+      - run: nox -s coverage
 
   docs:
     name: Docs build

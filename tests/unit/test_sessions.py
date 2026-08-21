@@ -108,9 +108,7 @@ class TestSessionCookieGuard:
         cookie_value = sign_cookie(sess.id, secret=SECRET)
 
         guard = session_cookie(store=store, secret=SECRET)()
-        ctx = make_ctx(
-            build_request(cookies={"lauren_session": cookie_value})
-        )
+        ctx = make_ctx(build_request(cookies={"lauren_session": cookie_value}))
         assert await guard.can_activate(ctx) is True
         user = ctx.request.state.get("user")
         assert user.id == "alice"
@@ -124,9 +122,7 @@ class TestSessionCookieGuard:
 
     async def test_bad_signature_raises_401(self):
         guard = session_cookie(store=InMemorySessionStore(), secret=SECRET)()
-        ctx = make_ctx(
-            build_request(cookies={"lauren_session": "fakeid.fakesig"})
-        )
+        ctx = make_ctx(build_request(cookies={"lauren_session": "fakeid.fakesig"}))
         with pytest.raises(UnauthorizedError, match="signature"):
             await guard.can_activate(ctx)
 
@@ -152,9 +148,7 @@ class TestSessionCookieGuard:
             )
 
         guard = session_cookie(store=store, secret=SECRET, user_builder=builder)()
-        ctx = make_ctx(
-            build_request(cookies={"lauren_session": cookie_value})
-        )
+        ctx = make_ctx(build_request(cookies={"lauren_session": cookie_value}))
         await guard.can_activate(ctx)
         assert "premium" in ctx.request.state.get("user").roles
 
@@ -162,8 +156,6 @@ class TestSessionCookieGuard:
         store = InMemorySessionStore()
         sess = await store.create(user_id="u")
         cookie_value = sign_cookie(sess.id, secret=SECRET)
-        guard = session_cookie(
-            store=store, secret=SECRET, cookie_name="my_session"
-        )()
+        guard = session_cookie(store=store, secret=SECRET, cookie_name="my_session")()
         ctx = make_ctx(build_request(cookies={"my_session": cookie_value}))
         assert await guard.can_activate(ctx) is True

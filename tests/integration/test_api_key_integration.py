@@ -39,14 +39,10 @@ class TestApiKeyIntegration:
         assert resp.status_code == 401
 
     async def test_wrong_key_returns_401(self, app):
-        resp = TestClient(app).get(
-            "/svc/ping", headers={"X-API-Key": "wrong"}
-        )
+        resp = TestClient(app).get("/svc/ping", headers={"X-API-Key": "wrong"})
         assert resp.status_code == 401
 
     async def test_correct_key_passes(self, app):
-        resp = TestClient(app).get(
-            "/svc/ping", headers={"X-API-Key": "secret-key"}
-        )
+        resp = TestClient(app).get("/svc/ping", headers={"X-API-Key": "secret-key"})
         assert resp.status_code == 200
         assert resp.json() == {"pong": True}

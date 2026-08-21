@@ -8,8 +8,6 @@ format the guard sends to the auth server.
 
 from __future__ import annotations
 
-import asyncio
-import json
 from contextlib import contextmanager
 from typing import Any
 
@@ -175,9 +173,7 @@ class TestOauth2Failures:
         guard = Guard()
         req = build_request(headers={"authorization": "Bearer t"})
 
-        with patched_httpx(
-            monkeypatch, lambda r: _ok({"active": False})
-        ):
+        with patched_httpx(monkeypatch, lambda r: _ok({"active": False})):
             with pytest.raises(UnauthorizedError):
                 await guard.can_activate(make_ctx(req))
 
@@ -221,7 +217,8 @@ class TestOauth2Failures:
         req = build_request(headers={"authorization": "Bearer t"})
 
         with patched_httpx(
-            monkeypatch, lambda r: _ok({"active": True})  # no sub
+            monkeypatch,
+            lambda r: _ok({"active": True}),  # no sub
         ):
             with pytest.raises(UnauthorizedError):
                 await guard.can_activate(make_ctx(req))

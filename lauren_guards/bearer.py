@@ -31,9 +31,7 @@ from lauren.exceptions import UnauthorizedError
 from ._common import AuthUser, _resolve_verifier, _set_user
 
 
-BearerVerifier = Callable[
-    [str], Awaitable["AuthUser | None"] | "AuthUser | None"
-]
+BearerVerifier = Callable[[str], Awaitable["AuthUser | None"] | "AuthUser | None"]
 
 
 def bearer_token(

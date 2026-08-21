@@ -29,6 +29,7 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .hypothesis/
+tests/.cassette/
 
 # Type-checkers & IDEs
 .pyre/
@@ -43,6 +44,7 @@ htmlcov/
 .cursor/
 .aider*
 .continue/
+.agenthicc/
 
 # OS noise
 .DS_Store
@@ -53,3 +55,8 @@ Thumbs.db
 venv/
 env/
 .env
+# Docs build output
+site/
+
+# Local scratch virtualenvs
+.venv*/
