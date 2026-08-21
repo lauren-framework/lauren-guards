@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Project is publish-ready: coverage raised above 90% (currently 91.78%) with
+  the failing bcrypt/argon2 hasher tests fixed and new RS256/JWKS/audience
+  JWT tests added.
+- Build metadata corrected to the real project URLs
+  (`lauren-framework/lauren-guards`); the local-path `lauren` override was
+  removed so the package publishes against PyPI `lauren>=1.0.0`.
+- CI and nox sessions cleaned up: sibling-repo installs and placeholder
+  organization references removed; lint, tests, typecheck, and docs all run
+  clean.
+- Documentation brought in line with the public API; `mkdocs build --strict`
+  passes with no broken links or warnings.
+- Added a GitHub Actions release pipeline: `v*` tags build the distribution,
+  run `twine check`, perform a TestPyPI dry-run, and publish to PyPI via
+  trusted publishing (OIDC). CI enforces the >90% coverage gate.
+
 ## [0.1.0] — 2026-04-28
 
 ### Added
