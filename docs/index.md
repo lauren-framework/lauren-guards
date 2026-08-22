@@ -1,6 +1,6 @@
 # lauren-guards
 
-**Batteries-included authentication and authorization guards for the [Lauren](https://lauren.dev) web framework.**
+**Batteries-included authentication and authorization guards for the [Lauren](https://py-lauren.dev) web framework.**
 
 Every production service eventually needs the same cross-cutting auth concerns. `lauren-guards` ships them all as first-class Lauren guards so you can wire them in with a single decorator. The full site lives at [https://lauren-framework.github.io/lauren-guards/](https://lauren-framework.github.io/lauren-guards/).
 

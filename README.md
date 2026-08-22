@@ -1,5 +1,5 @@
 <p align="center">
-    <em>lauren-guards: batteries-included authentication &amp; authorization guards for the <a href="https://lauren.dev">lauren</a> web framework.</em>
+    <em>lauren-guards: batteries-included authentication &amp; authorization guards for the <a href="https://py-lauren.dev">lauren</a> web framework.</em>
 </p>
 <p align="center">
 <a href="https://github.com/lauren-framework/lauren-guards/actions/workflows/ci.yml">
@@ -28,7 +28,7 @@
 ---
 
 lauren-guards is an authentication and authorization add-on for the
-[lauren](https://lauren.dev) Python web framework. Every guard is a factory function
+[lauren](https://py-lauren.dev) Python web framework. Every guard is a factory function
 that returns a class satisfying `lauren.GuardProtocol` — drop the result directly into
 `@use_guards(...)` and lauren's startup validator checks the wiring before the first
 request.
