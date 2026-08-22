@@ -1,4 +1,6 @@
 <p align="center">
+    <img src="https://raw.githubusercontent.com/lauren-framework/lauren-assets/refs/heads/main/framework/lauren-logo-only.png" width=40%></img>
+    <br/>
     <em>lauren-guards: batteries-included authentication &amp; authorization guards for the <a href="https://py-lauren.dev">lauren</a> web framework.</em>
 </p>
 <p align="center">
