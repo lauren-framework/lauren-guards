@@ -5,32 +5,17 @@ All notable changes to `lauren-guards` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- Python 3.14 support: added to the CI test matrix, nox `SUPPORTED_PYTHONS`,
-  and the package classifiers.
-- GitHub Pages deployment: the documentation site now builds and publishes to
-  `https://lauren-framework.github.io/lauren-guards/` on every push to `main`
-  (`.github/workflows/pages.yml`).
+## [0.1.1] — 2026-08-22
 
 ### Changed
 
-- Project is publish-ready: coverage raised above 90% (currently 91.78%) with
-  the failing bcrypt/argon2 hasher tests fixed and new RS256/JWKS/audience
-  JWT tests added.
-- Build metadata corrected to the real project URLs
-  (`lauren-framework/lauren-guards`); the local-path `lauren` override was
-  removed so the package publishes against PyPI `lauren>=1.0.0`.
-- CI and nox sessions cleaned up: sibling-repo installs and placeholder
-  organization references removed; lint, tests, typecheck, and docs all run
-  clean.
-- Documentation brought in line with the public API; `mkdocs build --strict`
-  passes with no broken links or warnings.
-- Added a GitHub Actions release pipeline: `v*` tags build the distribution,
-  run `twine check`, perform a TestPyPI dry-run, and publish to PyPI via
-  trusted publishing (OIDC). CI enforces the >90% coverage gate.
+- README examples verified against the real API surface: `ip_allowlist` is
+  keyword-only (`allow=[...]`), `AuthUser` is a mutable `slots` dataclass (not
+  frozen), authorization failures raise `ForbiddenError` (403) rather than
+  returning `False`, and missing imports / unused imports in the example
+  snippets were fixed.
+- Changelog documents the `[0.1.0]` release that shipped previously as a git
+  tag only; `0.1.1` is the first build published to PyPI.
 
 ## [0.1.0] — 2026-04-28
 
@@ -59,5 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `IS_PUBLIC_KEY` constant and `@public` decorator — opt-out metadata key for routes that bypass all guards.
 - All guard factories return `@injectable(scope=Scope.SINGLETON)` classes so the DI container manages their lifecycle.
 
-[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lauren-framework/lauren-guards/releases/tag/v0.1.0

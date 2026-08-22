@@ -85,9 +85,7 @@ principal record, sessions, password hashing, and the complete API reference:
 ### Create it
 
 ```python
-from pydantic import BaseModel
-
-from lauren import LaurenFactory, controller, get, post, module, use_guards, Path, Json
+from lauren import LaurenFactory, controller, get, post, module, use_guards, Json
 from lauren_guards import AuthUser, bearer_token, require_roles, require_scopes, public
 
 
@@ -191,11 +189,17 @@ RsGuard = jwt_bearer(
 )
 ```
 
+`jwt_bearer` accepts exactly **one** of `secret=`, `public_key=`, or `jwks_url=`; pass
+`algorithms=` (default `("HS256",)`) to restrict which signing algorithms the guard
+accepts. Roles and scopes are extracted from configurable claims (`role_claim=`,
+`scope_claim=` — a string key or a callable for nested paths like Keycloak's
+`realm_access.roles`).
+
 ### HTTP Basic with `WWW-Authenticate`
 
 ```python
 from lauren import LaurenFactory
-from lauren_guards import basic_auth, basic_auth_challenge_handler, BcryptHasher
+from lauren_guards import AuthUser, basic_auth, basic_auth_challenge_handler, BcryptHasher
 
 hasher = BcryptHasher()
 
@@ -216,11 +220,13 @@ app = LaurenFactory.create(
 ```
 
 `basic_auth_challenge_handler` attaches `WWW-Authenticate: Basic realm="..."` to every
-`401` response so browsers show the native credential dialog.
+`401` response so browsers show the native credential dialog. The realm advertised is the
+one configured on the guard that produced the 401.
 
 ### Session cookies
 
 ```python
+from lauren import Response
 from lauren_guards import InMemorySessionStore, session_cookie, sign_cookie
 
 store = InMemorySessionStore()
@@ -231,7 +237,7 @@ SessGuard = session_cookie(store=store, secret=SESSION_SECRET)
 
 # In a login handler — create the session and set the cookie.
 async def login(username: str) -> Response:
-    session = await store.create(user_id=username, ttl_seconds=3600)
+    session = await store.create(user_id=username, data={"roles": ("user",)}, ttl_seconds=3600)
     signed = sign_cookie(session.id, secret=SESSION_SECRET)
     return Response.json({"ok": True}).with_cookie(
         "lauren_session", signed,
@@ -239,6 +245,9 @@ async def login(username: str) -> Response:
     )
 ```
 
+`store.create(...)` returns a `Session` record — use `session.id` when signing the cookie.
+`session_cookie` verifies the HMAC signature on every request before asking the store for
+the session, so a client can't forge a session id without the server-side `secret`.
 Swap `InMemorySessionStore` for a Redis-backed implementation in multi-worker production
 by implementing the three-method `SessionStore` protocol (`create`, `get`, `delete`).
 
@@ -252,6 +261,8 @@ CsrfGuard = csrf(cookie_name="csrf_token", header_name="x-csrf-token")
 
 Double-submit-cookie pattern: the server issues a token in a cookie; the client must
 echo it as a header on state-changing requests. Mismatched or absent pairs are rejected.
+`GET`, `HEAD`, `OPTIONS`, and `TRACE` are exempt by default (override with
+`safe_methods=`); guard state-changing methods behind cookie auth with this.
 
 ### IP allowlist
 
@@ -259,10 +270,14 @@ echo it as a header on state-changing requests. Mismatched or absent pairs are r
 from lauren_guards import ip_allowlist
 
 InternalGuard = ip_allowlist(
-    "10.0.0.0/8",
-    "192.168.1.0/24",
+    allow=["10.0.0.0/8", "192.168.1.0/24"],
 )
 ```
+
+`allow` (keyword-only) accepts CIDR strings; bare host IPs are auto-promoted to `/32` or
+`/128`. Behind a load balancer, pass `trusted_proxies=[...]` (the proxy's CIDR ranges) so
+the guard walks `X-Forwarded-For` and uses the first untrusted hop as the client IP —
+without it, the guard silently uses the direct ASGI peer.
 
 ### `@public` routes
 
@@ -286,10 +301,14 @@ class ApiController:
         return {"user": "..."}
 ```
 
+`@public` marks the handler with the `IS_PUBLIC_KEY` metadata flag and swaps in a
+`NullGuard` that always allows; guards that cooperate with the flag (via
+`ctx.get_metadata(IS_PUBLIC_KEY, False)`) skip authentication on that route.
+
 ## The `AuthUser` record
 
 Every authentication guard writes an `AuthUser` to `request.state.user`. Authorization
-guards read it. It is a frozen dataclass:
+guards read it. It is a `slots` dataclass (mutable):
 
 ```python
 from dataclasses import dataclass, field
@@ -319,35 +338,40 @@ async def me(self, request: Request) -> dict:
 
 ## Guard composition
 
-Guards run in the order they appear in `@use_guards(...)`, outermost first:
+Guards run in the order they appear in `@use_guards(...)`, outermost first — and
+class-level guards always run before route-level ones:
 
 ```python
-@use_guards(jwt_bearer(...), require_scopes("admin"))
+@use_guards(jwt_bearer(secret="..."), require_scopes("admin"))
 @controller("/admin")
 class AdminController:
     @get("/users")
-    @use_guards(ip_allowlist("10.0.0.0/8"))
+    @use_guards(ip_allowlist(allow=["10.0.0.0/8"]))
     async def list_users(self) -> dict: ...
 ```
 
-The effective chain for `GET /admin/users` is:
+First-listed guards run first (outermost); class-level guards always run before route-level
+ones. The effective chain for `GET /admin/users` is:
 
 1. `jwt_bearer` — validates the JWT and populates `request.state.user`
 2. `require_scopes("admin")` — checks the user's scopes
-3. `ip_allowlist("10.0.0.0/8")` — checks the source IP
+3. `ip_allowlist` — checks the source IP
 
-Returning `False` from any guard yields `403 Forbidden`. Raising `UnauthorizedError`
-yields `401 Unauthorized`. The rule of thumb:
+The rule of thumb for what a guard should do on failure:
 
 * **Missing or malformed credential** → raise `UnauthorizedError` (401)
-* **Authenticated but not permitted** → return `False` (403)
+* **Authenticated but not permitted** → raise `ForbiddenError` (403)
+
+All guards in this package raise these errors — they never silently return `False`,
+because lauren treats a `False` return as a generic rejection without the structured
+`detail` payload that `UnauthorizedError` / `ForbiddenError` carry.
 
 ## Development
 
 ```console
 $ uv tool install prek      # one-time
 $ prek install              # wires up the git hook
-$ nox                       # lint + tests (166 passing) + typecheck
+$ nox                       # lint + tests (160 collected) + typecheck
 ```
 
 ## License
