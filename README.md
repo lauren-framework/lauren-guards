@@ -371,7 +371,7 @@ because lauren treats a `False` return as a generic rejection without the struct
 ```console
 $ uv tool install prek      # one-time
 $ prek install              # wires up the git hook
-$ nox                       # lint + tests (160 collected) + typecheck
+$ nox                       # lint + tests (166 passing) + typecheck
 ```
 
 ## License
