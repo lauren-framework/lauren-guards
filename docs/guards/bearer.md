@@ -1,6 +1,6 @@
 # Bearer Token Guard
 
-`bearer_token(*, verify, realm, error_description)` — validates HTTP Bearer tokens with a caller-supplied verifier function.
+`bearer_token(*, verify, realm, error_description)` — validates HTTP Bearer tokens (RFC 6750) with a caller-supplied verifier function.
 
 ## Signature
 
@@ -52,7 +52,7 @@ class AppModule:
 app = LaurenFactory.create(AppModule)
 ```
 
-## Accessing the Authenticated User
+## Accessing the authenticated user
 
 After successful authentication the guard stores the `AuthUser` on `request.state.user`:
 
@@ -67,7 +67,9 @@ class ApiController:
         return {"id": user.id, "roles": list(user.roles)}
 ```
 
-## Rejection Behaviour
+You can also use the explicit helpers `get_user(request)` / `set_user(request, user)` — see the [reference](../reference.md#get_userrequest-set_userrequest-user).
+
+## Rejection behaviour
 
 When the token is missing, malformed, or rejected by `verify`, the guard raises `UnauthorizedError` (HTTP 401). The guard itself does **not** emit `WWW-Authenticate` — set `error_description=True` to include a reason in the error detail if your API needs it.
 
@@ -75,3 +77,7 @@ When the token is missing, malformed, or rejected by `verify`, the guard raises 
 curl -v http://localhost:8000/api/data
 # < HTTP/1.1 401 Unauthorized
 ```
+
+## Choosing a realm
+
+The `realm` value appears in the error detail and any custom error handlers you attach. Pick something identifiable (e.g. `"Customer API"`) so clients can tell which credential they need.

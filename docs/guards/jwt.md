@@ -86,7 +86,7 @@ The JWKS document is fetched lazily on first use and cached for
 `kid`, the guard drops the cache and refetches once to handle in-flight
 key rotation.
 
-## Custom Claims Mapping
+## Custom claims mapping
 
 By default `jwt_bearer` maps `sub` → `AuthUser.id`, the `scope` claim →
 `AuthUser.scopes`, and (if `role_claim` is set) roles →
@@ -110,7 +110,7 @@ or Keycloak nested roles:
 role_claim=lambda c: c.get("realm_access", {}).get("roles", [])
 ```
 
-## Full Example
+## Full example
 
 ```python
 import os
@@ -144,3 +144,7 @@ class AppModule:
 
 app = LaurenFactory.create(AppModule)
 ```
+
+## Algorithm security
+
+Always pin `algorithms` explicitly — never accept an algorithm from the token header alone. Choose the narrowest list your issuers actually use.

@@ -101,6 +101,9 @@ async def login(request) -> Response:
     )
 ```
 
+See the [Session Cookie guard](../guards/session-cookie.md) for the full
+guard documentation.
+
 ## Production backends
 
 Swap `InMemorySessionStore` for a shared store by implementing the

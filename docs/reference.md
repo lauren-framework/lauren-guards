@@ -417,3 +417,13 @@ from lauren_guards import __version__
 
 print(__version__)
 ```
+
+---
+
+## Related guides
+
+- [Getting started](getting-started.md) — end-to-end example.
+- [Bearer Token](guards/bearer.md) · [Basic Auth](guards/basic-auth.md) · [API Key](guards/api-key.md)
+- [JWT](guards/jwt.md) · [OAuth2 Introspection](guards/oauth2.md) · [Session Cookie](guards/session-cookie.md)
+- [Authorization](authz/require-roles.md) · [CSRF](cross-cutting/csrf.md) · [IP Allowlist](cross-cutting/ip-allowlist.md)
+- [Sessions](utilities/sessions.md) · [Passwords](utilities/passwords.md) · [Public routes](utilities/public-routes.md)

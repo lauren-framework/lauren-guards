@@ -40,3 +40,8 @@ Guards populate `AuthUser.scopes` from the credential:
 
 - No `AuthUser` on state → `UnauthorizedError` (401).
 - User present but scopes don't satisfy → `ForbiddenError` (403).
+
+## Related
+
+- [require_authenticated](require-authenticated.md) — just needs a user.
+- [require_roles](require-roles.md) — gate by named roles.

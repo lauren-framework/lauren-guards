@@ -63,3 +63,10 @@ Failed introspection calls (5xx, malformed JSON, non-object responses)
 are wrapped as `UnauthorizedError`. Successful introspection results are
 cached per token for `cache_seconds` so repeated requests with the same
 token don't hammer the auth server.
+
+## When to reach for this guard
+
+Use `oauth2_introspection` when your tokens are opaque (no local JWT
+verification possible) and you already run an OAuth2 authorization server
+that exposes RFC 7662 introspection — e.g. Keycloak, Auth0, Okta, or a
+custom provider.

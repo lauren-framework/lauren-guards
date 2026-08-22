@@ -62,4 +62,23 @@ async def login(request, username: str) -> Response:
     )
 ```
 
-See [Sessions](../utilities/sessions.md) for the `SessionStore` protocol and cookie utilities.
+Note the cookie flags: `http_only=True` keeps JavaScript away from the
+session id, `secure=True` restricts it to HTTPS, and `same_site="lax"`
+adds CSRF mitigation.
+
+## How the guard validates requests
+
+On each request the guard reads the `cookie_name` cookie, verifies its HMAC
+signature with `secret`, looks up the `Session` in `store`, and checks it is
+not expired. It then builds the `AuthUser` via `user_builder` (default:
+`session.user_id` plus `session.data["roles"]`/`["scopes"]`) and stores it on
+`request.state.user`.
+
+See [Sessions](../utilities/sessions.md) for the `SessionStore` protocol
+and cookie utilities.
+
+## Production store
+
+Swap `InMemorySessionStore` for a shared store by implementing the
+`SessionStore` protocol — see the Redis-backed example in
+[Sessions](../utilities/sessions.md#production-backends).

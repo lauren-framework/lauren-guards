@@ -2,11 +2,11 @@
 
 **Batteries-included authentication and authorization guards for the [Lauren](https://lauren.dev) web framework.**
 
-Every production service eventually needs the same cross-cutting auth concerns. `lauren-guards` ships them all as first-class Lauren guards so you can wire them in with a single decorator.
+Every production service eventually needs the same cross-cutting auth concerns. `lauren-guards` ships them all as first-class Lauren guards so you can wire them in with a single decorator. The full site lives at [https://lauren-framework.github.io/lauren-guards/](https://lauren-framework.github.io/lauren-guards/).
 
 ---
 
-## Features
+## What's inside
 
 - **Authentication** — Bearer token, Basic Auth, API key, JWT (RS256/HS256/ES256), OAuth2 introspection, session cookie.
 - **Authorization** — `require_authenticated`, `require_roles`, `require_scopes`.
@@ -71,9 +71,11 @@ class AppModule:
 app = LaurenFactory.create(AppModule)
 ```
 
+Take the [getting started](getting-started.md) guide for a longer walkthrough, or jump straight to the [API reference](reference.md).
+
 ---
 
-## Guard Architecture
+## Guard architecture
 
 All guards follow Lauren's `GuardProtocol`:
 
@@ -96,9 +98,11 @@ class MyGuard:
 
 ---
 
-## Next Steps
+## Explore
 
-- [Getting Started](getting-started.md) — Full example with JWT guard and role-based authorization.
-- [Bearer Token Guard](guards/bearer.md) — Simple token-based authentication.
+- [Getting Started](getting-started.md) — full example with JWT guard and role-based authorization.
+- [Bearer Token Guard](guards/bearer.md) — simple token-based authentication.
 - [JWT Guard](guards/jwt.md) — RS256/HS256 JWT validation with JWKS support.
-- [Reference](reference.md) — Complete API surface.
+- [Reference](reference.md) — complete API surface.
+
+Questions? Open an issue at [github.com/lauren-framework/lauren-guards](https://github.com/lauren-framework/lauren-guards).

@@ -4,15 +4,15 @@ This guide builds a small but complete API that requires JWT authentication and 
 
 ## Prerequisites
 
-- Python 3.11+
-- `lauren` framework installed
+- Python 3.11+ (3.11, 3.12, 3.13, and 3.14 are supported)
+- The `lauren` web framework
 - `pyjwt` and `cryptography` for JWT support
 
 ```bash
 pip install lauren "lauren-guards[jwt]"
 ```
 
-## Minimal Bearer Example
+## Minimal bearer example
 
 The fastest path to a protected endpoint:
 
@@ -29,7 +29,7 @@ async def verify(token: str) -> AuthUser | None:
 # 2. Build the guard class
 BearerGuard = bearer_token(verify=verify, realm="MyAPI")
 
-# 3. Apply globally to the controller
+# 3. Apply it to the controller
 @use_guards(BearerGuard)
 @controller("/api")
 class ApiController:
@@ -59,7 +59,7 @@ curl -H "Authorization: Bearer my-secret-token" http://localhost:8000/api/me
 
 ---
 
-## JWT + Role-Based Authorization
+## JWT + role-based authorization
 
 A more realistic setup with RS256 JWT and a database-backed verifier:
 
@@ -151,7 +151,7 @@ app = LaurenFactory.create(
 
 ---
 
-## Public Routes
+## Public routes
 
 Use the `@public` decorator to bypass all guards on specific routes:
 
@@ -184,9 +184,11 @@ class MyCustomGuard:
         return True
 ```
 
+See [Public routes](utilities/public-routes.md) for details.
+
 ---
 
-## Testing Guards
+## Testing guards
 
 Use `lauren.testing.TestClient` for full integration tests:
 
@@ -222,3 +224,11 @@ def test_auth():
     assert r.status_code == 200
     assert r.json()["ok"] is True
 ```
+
+---
+
+## Where to go next
+
+- [Guard catalog](guards/bearer.md) — every authentication guard in detail.
+- [Authorization](authz/require-roles.md) — role and scope checks.
+- [Reference](reference.md) — complete API surface.

@@ -56,7 +56,7 @@ class AppModule:
 app = LaurenFactory.create(AppModule)
 ```
 
-## Client Usage
+## Client usage
 
 ```bash
 # Via header (preferred — default locations)
@@ -80,6 +80,6 @@ curl "http://localhost:8000/v1/data?api_key=key-abc123"
 > Prefer header or cookie locations: keys in query strings end up in access
 > logs at every hop.
 
-## Key Rotation
+## Key rotation
 
-Since `verify` is a plain callable you can implement any lookup strategy — database, Redis cache, environment variables — without changing guard configuration.
+Since `verify` is a plain callable you can implement any lookup strategy — database, Redis cache, environment variables — without changing guard configuration. Combine with [generate_token](../utilities/passwords.md#generate_tokenlength32) to mint new keys.

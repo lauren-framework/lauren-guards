@@ -49,7 +49,9 @@ class AppModule:
 app = LaurenFactory.create(AppModule)
 ```
 
-## Challenge Handler
+In production, replace the in-memory `USERS` dict with a database lookup and store passwords as hashes via [BcryptHasher](../utilities/passwords.md#bcrypthasher-rounds12) or [Argon2Hasher](../utilities/passwords.md#argon2hasher) (never plaintext).
+
+## Challenge handler
 
 The guard itself raises `UnauthorizedError` (401). Pair it with `basic_auth_challenge_handler` in `global_exception_handlers` to attach `WWW-Authenticate: Basic realm="...", charset="UTF-8"` to every 401 so browsers show the native credential dialog:
 
@@ -64,6 +66,10 @@ app = LaurenFactory.create(
 
 The handler reads the realm the guard recorded on the request, falling back to `"lauren"`.
 
-## Browser Prompt
+## Browser prompt
 
 Browsers automatically show a username/password dialog when they receive a `401 + WWW-Authenticate: Basic realm="..."` response, which makes Basic auth useful for quick admin areas without a login form.
+
+## Security note
+
+Basic auth transmits the password base64-encoded — never use it without TLS (HTTPS) in production.

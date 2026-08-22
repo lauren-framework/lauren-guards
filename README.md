@@ -21,7 +21,7 @@
 
 ---
 
-**Documentation**: <a href="https://lauren.dev" target="_blank">https://lauren.dev</a>
+**Documentation**: <a href="https://lauren-framework.github.io/lauren-guards/" target="_blank">https://lauren-framework.github.io/lauren-guards/</a>
 
 **Source Code**: <a href="https://github.com/lauren-framework/lauren-guards" target="_blank">https://github.com/lauren-framework/lauren-guards</a>
 
@@ -70,6 +70,15 @@ $ pip install "lauren-guards[bcrypt]"  # adds bcrypt (BcryptHasher)
 $ pip install "lauren-guards[argon2]"  # adds argon2-cffi (Argon2Hasher)
 $ pip install "lauren-guards[all]"     # all of the above
 ```
+
+## Documentation
+
+The full documentation is published to GitHub Pages and covers every guard, the
+principal record, sessions, password hashing, and the complete API reference:
+
+- **Home** — [https://lauren-framework.github.io/lauren-guards/](https://lauren-framework.github.io/lauren-guards/)
+- **Getting Started** — [https://lauren-framework.github.io/lauren-guards/getting-started/](https://lauren-framework.github.io/lauren-guards/getting-started/)
+- **Reference** — [https://lauren-framework.github.io/lauren-guards/reference/](https://lauren-framework.github.io/lauren-guards/reference/)
 
 ## Example
 
@@ -338,7 +347,7 @@ yields `401 Unauthorized`. The rule of thumb:
 ```console
 $ uv tool install prek      # one-time
 $ prek install              # wires up the git hook
-$ nox                       # lint + tests (152 passing) + typecheck
+$ nox                       # lint + tests (166 passing) + typecheck
 ```
 
 ## License

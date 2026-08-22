@@ -61,3 +61,8 @@ class MyCustomGuard:
 - Put `@public` below the route decorators in the same stacking as other
   decorators; order relative to `@get(...)`/`@post(...)` follows the usual
   decorator composition rules.
+
+## Related
+
+- [Getting started](../getting-started.md#public-routes) — a worked example.
+- [Reference](../reference.md#public-routes) — API reference.

@@ -47,3 +47,8 @@ class AccountController:
 authentication guard that already raises 401 when no credential is
 present — it shines when combined with guards that might *skip*
 authentication for some routes (e.g. `@public` routes).
+
+## Related
+
+- [require_roles](require-roles.md) — gate by named roles.
+- [require_scopes](require-scopes.md) — gate by OAuth scopes.

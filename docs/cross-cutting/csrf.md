@@ -58,6 +58,10 @@ curl -X POST http://localhost:8000/api/transfer \
   -H "X-CSRF-Token: <token>"
 ```
 
+## When to use it
+
 Use it on any controller whose routes are authenticated via cookies (see
 [Session Cookie guard](../guards/session-cookie.md)) — cookie auth is
-what makes CSRF attacks possible in the first place.
+what makes CSRF attacks possible in the first place. Token-based clients
+(Bearer, API key) are not vulnerable to classic CSRF and usually don't
+need this guard.

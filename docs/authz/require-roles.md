@@ -48,3 +48,14 @@ require_roles("admin", "editor")
 # editor fails when both are required
 require_roles("admin", "audit", require_all=True)
 ```
+
+## Where roles come from
+
+Authentication guards populate `AuthUser.roles` from the credential — for
+`jwt_bearer`, configure `role_claim` to map custom claim layouts (e.g.
+Keycloak's `realm_access.roles`).
+
+## Related
+
+- [require_authenticated](require-authenticated.md) — just needs a user.
+- [require_scopes](require-scopes.md) — gate by OAuth scopes.
