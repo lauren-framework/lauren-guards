@@ -1,0 +1,49 @@
+name: Docs (GitHub Pages)
+
+# Build the mkdocs site with `nox -s docs` and deploy it to GitHub Pages
+# on every push to main. The site lives at
+# https://lauren-framework.github.io/lauren-guards/.
+#
+# One-time repo settings (Settings -> Pages):
+#   Source: "GitHub Actions"  (deployments come from this workflow)
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write  # required for actions/deploy-pages
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv tool install nox
+      - name: Build site (mkdocs --strict)
+        run: nox -s docs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

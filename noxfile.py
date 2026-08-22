@@ -43,7 +43,7 @@ DOCS_REQUIREMENTS = ROOT / "docs-requirements.txt"
 # Nox global configuration
 # ---------------------------------------------------------------------------
 PRIMARY_PYTHON = os.environ.get("LAUREN_GUARDS_PRIMARY_PYTHON", "3.12")
-SUPPORTED_PYTHONS = ["3.11", "3.12", "3.13"]
+SUPPORTED_PYTHONS = ["3.11", "3.12", "3.13", "3.14"]
 
 nox.options.sessions = ["lint", "tests", "typecheck"]
 nox.options.reuse_existing_virtualenvs = True

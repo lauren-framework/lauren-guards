@@ -52,7 +52,7 @@ The key features are:
 
 ## Requirements
 
-Python **3.11**, **3.12**, and **3.13** are supported. Requires
+Python **3.11**, **3.12**, **3.13**, and **3.14** are supported. Requires
 [lauren](https://pypi.org/project/lauren) ≥ 1.0.0.
 
 ## Installation

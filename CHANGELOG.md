@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.14 support: added to the CI test matrix, nox `SUPPORTED_PYTHONS`,
+  and the package classifiers.
+- GitHub Pages deployment: the documentation site now builds and publishes to
+  `https://lauren-framework.github.io/lauren-guards/` on every push to `main`
+  (`.github/workflows/pages.yml`).
+
 ### Changed
 
 - Project is publish-ready: coverage raised above 90% (currently 91.78%) with
