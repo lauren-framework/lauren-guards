@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from lauren.exceptions import UnauthorizedError
 
 from lauren_guards import AuthUser, basic_auth, basic_auth_challenge_handler
@@ -14,9 +13,7 @@ from ..conftest import build_request, make_ctx
 
 
 def _auth_header(user: str, password: str) -> str:
-    return "Basic " + base64.b64encode(f"{user}:{password}".encode("utf-8")).decode(
-        "ascii"
-    )
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
 
 
 # ---------------------------------------------------------------------------

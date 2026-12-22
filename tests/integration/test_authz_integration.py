@@ -8,7 +8,6 @@ authorization guard then inspects roles or scopes.
 from __future__ import annotations
 
 import pytest
-
 from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren.testing import TestClient
 
@@ -22,7 +21,7 @@ from lauren_guards import (
 
 
 @pytest.fixture
-async def app():
+def app():
     USERS = {
         "alice-token": AuthUser(
             id="alice", roles=("admin", "user"), scopes=("read", "write")
@@ -70,31 +69,31 @@ def _bearer(tok: str) -> dict[str, str]:
 
 
 class TestRequireAuthenticated:
-    async def test_with_user_passes(self, app):
+    def test_with_user_passes(self, app):
         r = TestClient(app).get("/api/me", headers=_bearer("alice-token"))
         assert r.status_code == 200
 
 
 class TestRequireRoles:
-    async def test_admin_passes(self, app):
+    def test_admin_passes(self, app):
         r = TestClient(app).get("/api/admin", headers=_bearer("alice-token"))
         assert r.status_code == 200
 
-    async def test_non_admin_forbidden(self, app):
+    def test_non_admin_forbidden(self, app):
         r = TestClient(app).get("/api/admin", headers=_bearer("bob-token"))
         assert r.status_code == 403
 
-    async def test_all_mode_requires_every_role(self, app):
+    def test_all_mode_requires_every_role(self, app):
         # alice has admin but not ops -> 403 with mode="all".
         r = TestClient(app).get("/api/all-roles", headers=_bearer("alice-token"))
         assert r.status_code == 403
 
 
 class TestRequireScopes:
-    async def test_user_with_scope_passes(self, app):
+    def test_user_with_scope_passes(self, app):
         r = TestClient(app).get("/api/write", headers=_bearer("alice-token"))
         assert r.status_code == 200
 
-    async def test_user_without_scope_forbidden(self, app):
+    def test_user_without_scope_forbidden(self, app):
         r = TestClient(app).get("/api/write", headers=_bearer("bob-token"))
         assert r.status_code == 403

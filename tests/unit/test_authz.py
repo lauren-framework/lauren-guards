@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from lauren.exceptions import ForbiddenError, UnauthorizedError
 
 from lauren_guards import (

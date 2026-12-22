@@ -10,8 +10,7 @@ def csrf(
     cookie_name: str = "lauren_csrf",
     header_name: str = "x-csrf-token",
     safe_methods: Iterable[str] = ("GET", "HEAD", "OPTIONS", "TRACE"),
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -42,6 +41,7 @@ from lauren_guards import csrf
 
 CsrfGuard = csrf()
 
+
 @use_guards(CsrfGuard)
 @controller("/api")
 class ApiController:
@@ -57,6 +57,32 @@ curl -X POST http://localhost:8000/api/transfer \
   -H "Cookie: lauren_csrf=<token>" \
   -H "X-CSRF-Token: <token>"
 ```
+
+## Issuing the token
+
+Set the cookie at login. JavaScript has to read it, so it is not `http_only`:
+
+```python
+from lauren import Response
+from lauren_guards import csrf, generate_token
+
+HardenedCsrfGuard = csrf(cookie_name="__Host-csrf")
+
+
+def with_csrf_cookie(response: Response) -> Response:
+    return response.with_cookie(
+        "__Host-csrf", generate_token(), secure=True, same_site="lax"
+    )
+```
+
+## Limits
+
+- Any subdomain can write cookies for the parent domain, and so plant a cookie together with a
+  matching header. The `__Host-` prefix makes browsers refuse that. It requires `Secure`, `Path=/`
+  and no `Domain`, so it needs HTTPS.
+- The guard does **not** protect WebSocket gateways: an upgrade is a `GET`, and browsers cannot add
+  headers to it. Check `Origin` there.
+- [`@public`](../utilities/public-routes.md) does not lift this guard.
 
 ## When to use it
 

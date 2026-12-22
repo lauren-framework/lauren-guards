@@ -20,7 +20,7 @@ jwt = pytest.importorskip("jwt")
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from lauren.exceptions import UnauthorizedError
+from lauren.exceptions import ServiceUnavailableError, UnauthorizedError
 
 from lauren_guards import jwt_bearer
 from tests.conftest import build_request, make_ctx
@@ -106,7 +106,7 @@ class TestJwtRs256PublicKey:
         assert "RS256" not in _HMAC_ALGS
 
     async def test_verify_rs256_token_with_public_key(self):
-        private_pem, entry = _rsa_pair()
+        private_pem, _entry = _rsa_pair()
         public_pem = (
             serialization.load_pem_private_key(private_pem.encode(), password=None)
             .public_key()
@@ -240,9 +240,8 @@ class TestJwtJwks:
             return httpx.Response(503, text="upstream down")
 
         with patched_httpx(monkeypatch, fail):
-            # a non-2xx JWKS fetch raises; this surfaces as an exception
-            # from can_activate.
-            with pytest.raises(Exception):
+            # The token was never judged, so this is a 503 and not a 401.
+            with pytest.raises(ServiceUnavailableError):
                 await guard.can_activate(make_ctx(req))
 
 
@@ -268,8 +267,8 @@ class TestJwtAudienceAndExtract:
 
     async def test_iterable_audience_no_overlap_rejected(self):
         # PyJWT's audience check for a list requires the token's ``aud``
-        # to share at least one entry with the required list. A token with
-        # no overlap is rejected.
+        # to share at least one entry with the required list, and the guard then
+        # requires all of them. A token with no overlap is rejected.
         token = jwt.encode(
             {"sub": "u", "aud": ["api://other"]}, SECRET, algorithm="HS256"
         )

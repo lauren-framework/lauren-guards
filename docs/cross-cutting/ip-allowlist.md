@@ -9,8 +9,7 @@ def ip_allowlist(
     *,
     allow: Iterable[str],
     trusted_proxies: Iterable[str] = (),
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -46,8 +45,14 @@ InternalGuard = ip_allowlist(
   when the direct peer is within a trusted proxy range, and picks the
   rightmost untrusted hop. This lets deployments behind a known proxy write
   allowlists for the real client IP.
+- `ip:port`, `[v6]:port` and IPv4-mapped IPv6 addresses are understood. A hop
+  that is not an address makes the client unknown, which is a 403.
+- If the application resolves proxies itself through Lauren's `ProxyConfig`,
+  the peer already is the real client. Leave `trusted_proxies` empty.
 
 ## Behaviour
 
 A client whose effective IP is not in `allow` → `ForbiddenError` (403).
-Allowed clients pass through unchanged.
+Allowed clients pass through unchanged. The response names the client's own
+address but not the configured ranges. [`@public`](../utilities/public-routes.md)
+does not lift this guard.

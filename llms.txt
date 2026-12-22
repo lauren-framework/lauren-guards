@@ -1,0 +1,20 @@
+# lauren-guards
+
+> Authentication and authorization guards for the Lauren web framework: Basic, Bearer, JWT/JWKS, OAuth 2.0 introspection, API key, session cookie, roles, scopes, CSRF and IP allowlist.
+
+Every guard is a factory that returns a class for `@use_guards(...)`. Authentication guards write an
+`AuthUser` to `request.state.user`; authorization guards read it. Guards raise 401 or 403 and never
+fail open. Requires Python 3.11+ and `lauren>=1.12.0`. Import from `lauren_guards`.
+
+## Docs
+
+- [Full reference](https://raw.githubusercontent.com/lauren-framework/lauren-guards/main/llms-full.txt): every public name, signature and failure mode
+- [Documentation site](https://lauren-framework.github.io/lauren-guards/): guides per guard
+- [README](https://github.com/lauren-framework/lauren-guards/blob/main/README.md): quick start and examples
+- [Usage skill](https://github.com/lauren-framework/lauren-guards/blob/main/skills/using-lauren-guards/SKILL.md): choosing and configuring guards
+
+## Project
+
+- [AGENTS.md](https://github.com/lauren-framework/lauren-guards/blob/main/AGENTS.md): rules for changing this repository
+- [CHANGELOG](https://github.com/lauren-framework/lauren-guards/blob/main/CHANGELOG.md): releases and behaviour changes
+- [SECURITY](https://github.com/lauren-framework/lauren-guards/blob/main/SECURITY.md): reporting a vulnerability

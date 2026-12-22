@@ -29,14 +29,35 @@ cost.
 
 from __future__ import annotations
 
-import asyncio
+import copy
 import time
-from typing import Any, Iterable
+from collections.abc import Iterable
+from hashlib import sha256
+from typing import Any
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _set_user
+from ._common import (
+    AuthUser,
+    _as_strings,
+    _bearer_challenge,
+    _is_public,
+    _set_user,
+    logger,
+)
+
+# token digest -> (monotonic expiry, introspection response)
+_Cache = dict[str, tuple[float, dict[str, Any]]]
+_CACHE_LIMIT = 2048
+
+
+def _remember(cache: _Cache, digest: str, entry: tuple[float, dict[str, Any]]) -> None:
+    """Store ``entry``, dropping the oldest insertion once the cache is full."""
+    cache.pop(digest, None)
+    while len(cache) >= _CACHE_LIMIT:
+        del cache[next(iter(cache))]
+    cache[digest] = entry
 
 
 def oauth2_introspection(
@@ -74,7 +95,9 @@ def oauth2_introspection(
         Claim name for scopes. Default ``"scope"`` (RFC 7662 standard,
         space-separated).
     cache_seconds:
-        Cache TTL per (token-hash → response) pair. Default 60.
+        Cache TTL per (token-hash → response) pair, cut short by the
+        response's ``exp``. Default 60: a revoked token keeps working for
+        up to this long.
         Setting to 0 disables caching — recommended only when
         revocation latency must be near-zero.
     issuer:
@@ -96,6 +119,8 @@ def oauth2_introspection(
             "Install with: pip install lauren-guards[http]"
         ) from exc
 
+    if not client_id or not client_secret:
+        raise ValueError("oauth2_introspection requires client_id and client_secret")
     cfg_url = introspection_url
     cfg_client_id = client_id
     cfg_client_secret = client_secret
@@ -113,24 +138,33 @@ def oauth2_introspection(
     )
     cfg_realm = realm
     cfg_timeout = float(timeout_seconds)
+    if cfg_audience is not None and not cfg_audience:
+        raise ValueError("oauth2_introspection audience= must not be empty")
+    _bearer_challenge(cfg_realm)  # reject an unusable realm at startup
 
-    # Per-process LRU-ish cache. Keyed by token to avoid hashing the
-    # raw token in our memory store. Bounded to 2048 entries; that's
-    # plenty for typical workloads and bounds memory under attack.
-    cache: dict[str, tuple[float, dict[str, Any]]] = {}
-    cache_lock = asyncio.Lock()
-    CACHE_LIMIT = 2048
+    # Per-process caches keyed by token digest, so a memory dump does not hand
+    # out live tokens. Rejected tokens live in their own cache: an attacker
+    # sending random tokens can then only evict other rejected tokens.
+    active_cache: _Cache = {}
+    rejected_cache: _Cache = {}
+
+    def _401(
+        message: str, *, challenge_error: str | None = "invalid_token", **detail: Any
+    ) -> UnauthorizedError:
+        return UnauthorizedError(
+            message,
+            detail={"realm": cfg_realm, **detail},
+            challenge=_bearer_challenge(cfg_realm, challenge_error),
+        )
 
     async def _introspect(token: str) -> dict[str, Any]:
-        # Cache lookup first.
+        digest = sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
         if cfg_cache_seconds > 0:
             now = time.monotonic()
-            async with cache_lock:
-                hit = cache.get(token)
-                if hit is not None:
-                    expires_at, payload = hit
-                    if now < expires_at:
-                        return payload
+            for cache in (active_cache, rejected_cache):
+                hit = cache.get(digest)
+                if hit is not None and now < hit[0]:
+                    return hit[1]
 
         # Network call.
         import httpx
@@ -144,105 +178,68 @@ def oauth2_introspection(
         resp.raise_for_status()
         payload = resp.json()
         if not isinstance(payload, dict):
-            raise UnauthorizedError(
-                "introspection response is not an object",
-                detail={"realm": cfg_realm},
-            )
+            raise _401("introspection response is not an object")
 
-        # Cache + bound size.
         if cfg_cache_seconds > 0:
-            async with cache_lock:
-                if len(cache) >= CACHE_LIMIT:
-                    # Drop the oldest entry. Cheap-and-correct even if
-                    # not perfect LRU; this is a safety valve, not a
-                    # primary optimisation.
-                    oldest = min(cache.keys(), key=lambda k: cache[k][0])
-                    del cache[oldest]
-                cache[token] = (time.monotonic() + cfg_cache_seconds, payload)
+            active = payload.get("active") is True
+            ttl = float(cfg_cache_seconds)
+            exp = payload.get("exp")
+            if active and isinstance(exp, (int, float)):
+                # Never keep honouring a token past its own expiry.
+                ttl = min(ttl, exp - time.time())
+            if ttl > 0:
+                _remember(
+                    active_cache if active else rejected_cache,
+                    digest,
+                    (time.monotonic() + ttl, payload),
+                )
         return payload
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         request = ctx.request
         header = request.headers.get("authorization", "")
         if not header:
-            raise UnauthorizedError("missing token", detail={"realm": cfg_realm})
+            raise _401("missing token", challenge_error=None)
         scheme, _, token = header.partition(" ")
-        if scheme.lower() != "bearer" or not token.strip():
-            raise UnauthorizedError(
-                "malformed Authorization header",
-                detail={"realm": cfg_realm},
-            )
         token = token.strip()
+        if scheme.lower() != "bearer" or not token:
+            raise _401("malformed Authorization header", challenge_error=None)
 
         try:
             payload = await _introspect(token)
         except UnauthorizedError:
             raise
         except Exception as exc:
-            raise UnauthorizedError(
-                "introspection failed",
-                detail={"realm": cfg_realm, "error": type(exc).__name__},
-            ) from exc
+            logger.warning("token introspection failed; answering 401", exc_info=exc)
+            raise _401("introspection failed", error=type(exc).__name__) from exc
 
-        if not payload.get("active", False):
-            raise UnauthorizedError(
-                "token is not active",
-                detail={"realm": cfg_realm},
-            )
+        # ``is True``: a sloppy server answering ``"active": "false"`` must not
+        # authenticate anyone.
+        if payload.get("active") is not True:
+            raise _401("token is not active")
 
         if cfg_issuer is not None and payload.get("iss") != cfg_issuer:
-            raise UnauthorizedError(
-                "invalid issuer",
-                detail={"realm": cfg_realm, "expected": cfg_issuer},
-            )
+            raise _401("invalid issuer", expected=cfg_issuer)
 
         if cfg_audience is not None:
-            aud = payload.get("aud")
-            aud_list: tuple[str, ...]
-            if isinstance(aud, str):
-                aud_list = (aud,)
-            elif isinstance(aud, (list, tuple)):
-                aud_list = tuple(str(a) for a in aud)
-            else:
-                aud_list = ()
-            for required in cfg_audience:
-                if required not in aud_list:
-                    raise UnauthorizedError(
-                        "invalid audience",
-                        detail={
-                            "realm": cfg_realm,
-                            "required": list(cfg_audience),
-                        },
-                    )
+            granted = _as_strings(payload.get("aud"))
+            if not set(cfg_audience) <= set(granted):
+                raise _401("invalid audience", required=list(cfg_audience))
 
         sub = payload.get(cfg_sub_claim)
-        if sub is None:
-            raise UnauthorizedError(
-                f"introspection response missing '{cfg_sub_claim}'",
-                detail={"realm": cfg_realm},
-            )
+        if sub is None or sub == "":
+            raise _401(f"introspection response missing '{cfg_sub_claim}'")
 
-        scope_value = payload.get(cfg_scope_claim, "")
-        if isinstance(scope_value, str):
-            scopes = tuple(s for s in scope_value.split() if s)
-        elif isinstance(scope_value, (list, tuple)):
-            scopes = tuple(str(s) for s in scope_value)
-        else:
-            scopes = ()
-
-        roles: tuple[str, ...] = ()
-        if cfg_role_claim is not None:
-            role_value = payload.get(cfg_role_claim)
-            if isinstance(role_value, (list, tuple)):
-                roles = tuple(str(r) for r in role_value)
-            elif isinstance(role_value, str):
-                roles = (role_value,)
+        scopes = _as_strings(payload.get(cfg_scope_claim), split=True)
+        roles = _as_strings(payload.get(cfg_role_claim)) if cfg_role_claim else ()
 
         user = AuthUser(
             id=str(sub),
             roles=roles,
             scopes=scopes,
-            claims=dict(payload),
+            claims=copy.deepcopy(payload),
             credential_type="oauth2",
         )
         _set_user(request, user)

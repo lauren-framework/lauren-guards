@@ -13,19 +13,17 @@ trusts:
   the internet, but **wrong** when behind a load balancer / proxy
   (every request comes from the load balancer's IP).
 * Pass ``trusted_proxies=[...]`` (a list of CIDR ranges your proxies
-  use) to enable ``X-Forwarded-For`` parsing. The guard then walks
-  the header from the rightmost entry, skipping addresses that match
-  ``trusted_proxies``, and uses the first untrusted hop as the
-  client IP. This is the recommended-and-safe interpretation per
-  the [PSR-15 forwarded headers writeup][psr15].
+  use) to enable ``X-Forwarded-For`` parsing. The header is read only
+  when the direct peer is one of those proxies; the guard then walks it
+  from the rightmost entry, skipping trusted proxies, and uses the first
+  untrusted hop as the client IP. An unparseable hop is denied.
+* When the app itself resolves proxies (Lauren's ``ProxyConfig``),
+  ``request.client`` is already the real client: leave
+  ``trusted_proxies`` empty.
 
-[psr15]: https://www.php-fig.org/psr/psr-15/
-
-Returning a guard from this factory without ``trusted_proxies`` set
-in a deployment that *does* have a proxy is a **silent security bug**
-— the guard will see only the proxy's IP, fail-open or fail-closed
-based on whether that IP is in the allowlist, and either way ignore
-the real client. We log a warning to stderr at startup the first time
+Using this guard without either in a deployment that *does* have a proxy
+is a **silent security bug**: the guard sees only the proxy's IP and
+ignores the real client. A warning is printed to stderr the first time
 the guard observes ``X-Forwarded-For`` while ``trusted_proxies`` is
 empty, so the configuration mistake surfaces quickly in the logs.
 """
@@ -34,10 +32,14 @@ from __future__ import annotations
 
 import ipaddress
 import sys
-from typing import Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import ForbiddenError
+
+_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+_Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 def ip_allowlist(
@@ -70,13 +72,18 @@ def ip_allowlist(
     # Mutable so we only warn once per guard instance.
     warning_state = {"warned": False}
 
-    def _client_ip(request) -> str | None:
-        # Direct peer.
+    def _client_ip(request: Any) -> _Address | None:
+        """The effective client address, or ``None`` when it cannot be known."""
         client = getattr(request, "client", None)
-        peer = getattr(client, "host", None) if client else None
+        # HTTP requests expose ClientInfo, WebSocket upgrades a (host, port) pair.
+        host = client[0] if isinstance(client, tuple) else getattr(client, "host", None)
+        peer = _parse_address(host or "")
 
-        forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded and not cfg_trusted:
+        # A client can send its own X-Forwarded-For line next to the proxy's.
+        forwarded = ",".join(request.headers.getall("x-forwarded-for"))
+        if not forwarded:
+            return peer
+        if not cfg_trusted:
             if not warning_state["warned"]:
                 warning_state["warned"] = True
                 print(
@@ -88,41 +95,26 @@ def ip_allowlist(
                 )
             return peer
 
-        if forwarded and cfg_trusted:
-            # Walk from the right, skipping trusted-proxy hops.
-            chain = [h.strip() for h in forwarded.split(",") if h.strip()]
-            chain.reverse()
-            for hop in chain:
-                try:
-                    addr = ipaddress.ip_address(hop)
-                except ValueError:
-                    return peer
-                if not _addr_in(addr, cfg_trusted):
-                    return hop
-            # Every hop was a trusted proxy — fall back to the first
-            # entry as the original client.
-            return chain[-1] if chain else peer
-        return peer
+        # Walk outwards from the socket. Each hop vouches for the entry to its
+        # left only if it is itself a trusted proxy, starting with the peer.
+        hop = peer
+        for entry in reversed([h.strip() for h in forwarded.split(",") if h.strip()]):
+            if hop is None or not _addr_in(hop, cfg_trusted):
+                break
+            hop = _parse_address(entry)
+        return hop
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
-        ip = _client_ip(ctx.request)
-        if ip is None:
+        addr = _client_ip(ctx.request)
+        if addr is None:
             raise ForbiddenError(
                 "client IP not determinable",
-                detail={"hint": "ASGI scope did not include client info"},
-            )
-        try:
-            addr = ipaddress.ip_address(ip)
-        except ValueError:
-            raise ForbiddenError(
-                "client IP is not a valid address",
-                detail={"ip": ip},
+                detail={"hint": "no valid client address in the ASGI scope or proxy"},
             )
         if not _addr_in(addr, cfg_allow):
-            raise ForbiddenError(
-                "client IP not in allowlist",
-                detail={"ip": ip, "allow": [str(n) for n in cfg_allow]},
-            )
+            # The configured ranges stay out of the response: they describe
+            # the internal network to whoever is being turned away.
+            raise ForbiddenError("client IP not in allowlist", detail={"ip": str(addr)})
         return True
 
     cls = type(
@@ -140,7 +132,7 @@ def ip_allowlist(
     return injectable(scope=Scope.SINGLETON)(cls)
 
 
-def _to_network(cidr: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+def _to_network(cidr: str) -> _Network:
     """Parse a CIDR string. Auto-promote bare host IPs to /32 or /128."""
     try:
         return ipaddress.ip_network(cidr, strict=False)
@@ -148,7 +140,25 @@ def _to_network(cidr: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
         raise ValueError(f"invalid CIDR / IP address {cidr!r}: {exc}") from exc
 
 
-def _addr_in(addr, networks: Iterable) -> bool:
+def _parse_address(value: str) -> _Address | None:
+    """Parse one peer / ``X-Forwarded-For`` entry; ``None`` when it is not an IP.
+
+    Accepts the ``ip:port`` and ``[v6]:port`` forms some proxies write, and
+    unwraps IPv4-mapped IPv6 (``::ffff:10.0.0.1``) as seen on dual-stack sockets.
+    """
+    text = value.strip()
+    if text.startswith("["):
+        text = text[1:].partition("]")[0]
+    elif text.count(":") == 1:
+        text = text.partition(":")[0]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def _addr_in(addr: _Address, networks: Iterable[_Network]) -> bool:
     return any(addr in n for n in networks)
 
 

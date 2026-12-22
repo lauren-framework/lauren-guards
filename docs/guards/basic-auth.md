@@ -9,8 +9,7 @@ def basic_auth(
     *,
     verify: Callable[[str, str], AuthUser | None],
     realm: str = "lauren",
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -24,16 +23,24 @@ def basic_auth(
 
 ```python
 from lauren import LaurenFactory, controller, get, module, use_guards
-from lauren_guards import basic_auth, AuthUser
+from lauren_guards import AuthUser, BcryptHasher, basic_auth
 
-USERS = {"admin": "secret", "alice": "hunter2"}
+hasher = BcryptHasher()
+USERS = {"admin": hasher.hash("change-me")}
+DUMMY_HASH = hasher.hash("not-a-real-password")
+
 
 def verify(username: str, password: str) -> AuthUser | None:
-    if USERS.get(username) == password:
-        return AuthUser(id=username, roles=("user",))
-    return None
+    stored = USERS.get(username)
+    # Always hash, so response time does not reveal which users exist.
+    matches = hasher.verify(password, stored or DUMMY_HASH)
+    if stored is None or not matches:
+        return None
+    return AuthUser(id=username, roles=("user",), credential_type="basic")
+
 
 BasicGuard = basic_auth(verify=verify, realm="Admin Area")
+
 
 @use_guards(BasicGuard)
 @controller("/admin")
@@ -42,14 +49,28 @@ class AdminController:
     async def dashboard(self) -> dict:
         return {"panel": "admin"}
 
+
 @module(controllers=[AdminController])
 class AppModule:
     pass
 
+
 app = LaurenFactory.create(AppModule)
 ```
 
-In production, replace the in-memory `USERS` dict with a database lookup and store passwords as hashes via [BcryptHasher](../utilities/passwords.md#bcrypthasher-rounds12) or [Argon2Hasher](../utilities/passwords.md#argon2hasher) (never plaintext).
+A sync `verify` like this one runs in a worker thread, because hashing a password takes a quarter of a second of CPU on purpose. It must therefore be thread-safe. An `async def` verifier runs on the event loop and has to move the hashing itself:
+
+```python
+import asyncio
+
+
+async def verify_async(username: str, password: str) -> AuthUser | None:
+    stored = USERS.get(username)
+    matches = await asyncio.to_thread(hasher.verify, password, stored or DUMMY_HASH)
+    return AuthUser(id=username) if stored is not None and matches else None
+```
+
+The guard does not limit attempts. Put rate limiting in front of it.
 
 ## Challenge handler
 
@@ -64,7 +85,7 @@ app = LaurenFactory.create(
 )
 ```
 
-The handler reads the realm the guard recorded on the request, falling back to `"lauren"`.
+The handler reads the realm the guard recorded on the request, falling back to `"lauren"`. Other `WWW-Authenticate` challenges already on the error, such as the one from `bearer_token`, are kept after the Basic one.
 
 ## Browser prompt
 

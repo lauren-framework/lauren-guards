@@ -18,7 +18,6 @@ from lauren_guards import jwt_bearer
 
 from ..conftest import build_request, make_ctx
 
-
 SECRET = "a-32-byte-or-longer-test-secret-value-12345"
 
 
@@ -133,7 +132,9 @@ class TestJwtFailures:
 
     async def test_wrong_secret(self):
         token = _encode({"sub": "u"})
-        guard = jwt_bearer(secret="other-secret", algorithms=["HS256"])()
+        guard = jwt_bearer(
+            secret="another-32-byte-or-longer-test-secret-67890", algorithms=["HS256"]
+        )()
         ctx = make_ctx(build_request(headers={"authorization": f"Bearer {token}"}))
         with pytest.raises(UnauthorizedError, match="signature"):
             await guard.can_activate(ctx)
