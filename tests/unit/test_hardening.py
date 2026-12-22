@@ -199,6 +199,55 @@ class TestVerifiers:
         assert request.state.user.id == "k1"
 
 
+def _raises(error: Exception):
+    def verify(*args: object) -> AuthUser:
+        raise error
+
+    return verify
+
+
+async def _verifier_guard(kind: str, verify) -> tuple[type, Request]:
+    """A guard using ``verify`` and a request whose credential reaches it."""
+    if kind == "bearer":
+        return bearer_token(verify=verify), _bearer("t")
+    if kind == "api_key":
+        return api_key(verify=verify), build_request(headers={"x-api-key": "k"})
+    if kind == "basic":
+        token = base64.b64encode(b"a:b").decode()
+        request = build_request(headers={"authorization": f"Basic {token}"})
+        return basic_auth(verify=verify), request
+    store = InMemorySessionStore()
+    cookie = sign_cookie((await store.create(user_id="u")).id, secret=SECRET)
+    return (
+        session_cookie(store=store, secret=SECRET, user_builder=verify),
+        build_request(cookies={"lauren_session": cookie}),
+    )
+
+
+@pytest.mark.parametrize("kind", ["bearer", "api_key", "basic", "session"])
+class TestVerifierOutcomesFailClosed:
+    @pytest.mark.parametrize("result", [None, True, {"id": "u"}, "u"])
+    async def test_only_an_auth_user_is_accepted(self, kind, result):
+        guard, request = await _verifier_guard(kind, lambda *args: result)
+        with pytest.raises(UnauthorizedError):
+            await _run(guard, request)
+        assert request.state.get("user") is None
+
+    async def test_exception_is_a_401_without_its_message(self, kind):
+        verify = _raises(RuntimeError("dsn=secret"))
+        guard, request = await _verifier_guard(kind, verify)
+        with pytest.raises(UnauthorizedError) as info:
+            await _run(guard, request)
+        assert "dsn" not in str(info.value.to_payload())
+
+    async def test_explicit_unauthorized_error_passes_through(self, kind):
+        error = UnauthorizedError("account locked")
+        guard, request = await _verifier_guard(kind, _raises(error))
+        with pytest.raises(UnauthorizedError) as info:
+            await _run(guard, request)
+        assert info.value is error
+
+
 # ---------------------------------------------------------------------------
 # WWW-Authenticate
 # ---------------------------------------------------------------------------
@@ -311,6 +360,21 @@ class TestJwtClaims:
 
 
 class TestJwks:
+    async def test_key_restricted_to_an_algorithm_not_accepted(self, monkeypatch):
+        pem, entry = _rsa_pair()
+        guard = jwt_bearer(jwks_url=JWKS_URL, algorithms=["RS512"])
+        with patched_httpx(monkeypatch, lambda r: _jwks_response(entry)):
+            with pytest.raises(UnauthorizedError, match="accepted algorithm"):
+                await _run(guard, _bearer(_rs_sign({"sub": "u"}, pem)))
+
+    async def test_document_without_usable_keys_is_reported(self, monkeypatch, caplog):
+        pem, _ = _rsa_pair()
+        guard = jwt_bearer(jwks_url=JWKS_URL, algorithms=["RS256"])
+        with patched_httpx(monkeypatch, lambda r: _jwks_response()):
+            with pytest.raises(UnauthorizedError):
+                await _run(guard, _bearer(_rs_sign({"sub": "u"}, pem)))
+        assert "no usable signing key" in caplog.text
+
     async def test_unusable_and_encryption_keys_are_skipped(self, monkeypatch):
         pem, entry = _rsa_pair()
         entries = [
