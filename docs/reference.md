@@ -17,17 +17,17 @@ Validates HTTP Bearer tokens (RFC 6750) with a caller-supplied verifier.
 ```python
 def bearer_token(
     *,
-    verify: Callable[[str], AuthUser | None] | Callable[[str], Awaitable[AuthUser | None]],
+    verify: Callable[[str], AuthUser | None]
+    | Callable[[str], Awaitable[AuthUser | None]],
     realm: str = "lauren",
     error_description: bool = False,
-) -> type:
-    ...
+) -> type: ...
 ```
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `verify` | callable | — | Sync or async `(token) -> AuthUser \| None`. |
-| `realm` | `str` | `"lauren"` | Realm surfaced in error responses / challenge handlers. |
+| `realm` | `str` | `"lauren"` | Realm in the `WWW-Authenticate: Bearer` challenge and the error detail. |
 | `error_description` | `bool` | `False` | Include a short reason (`missing_token`, `malformed_header`, `invalid_token`, `verifier_error`) in the `UnauthorizedError` detail. |
 
 ### `basic_auth(*, verify, realm)`
@@ -39,8 +39,7 @@ def basic_auth(
     *,
     verify: Callable[[str, str], AuthUser | None],
     realm: str = "lauren",
-) -> type:
-    ...
+) -> type: ...
 ```
 
 | Parameter | Type | Default | Description |
@@ -64,15 +63,14 @@ Validates API keys from configurable locations.
 def api_key(
     *,
     verify: Callable[[str], AuthUser | None],
-    locations: Iterable[KeyLocation] = ("header",),   # "header" | "query" | "cookie"
+    locations: Iterable[KeyLocation] = ("header",),  # "header" | "query" | "cookie"
     header_name: str = "x-api-key",
     query_name: str = "api_key",
     cookie_name: str = "api_key",
-) -> type:
-    ...
+) -> type: ...
 ```
 
-The first configured location that yields a non-empty value wins; the key
+The first configured location with a non-blank value wins; the key
 is passed to `verify`. Storing keys in query strings writes them to access
 logs at every hop — prefer header or cookie.
 
@@ -99,8 +97,8 @@ def jwt_bearer(
     scope_claim: str | Callable[[dict], Iterable[str]] | None = "scope",
     jwks_cache_seconds: int = 300,
     realm: str = "lauren",
-) -> type:
-    ...
+    required_claims: Iterable[str] = (),
+) -> type: ...
 ```
 
 Provide **exactly one** of `secret` / `public_key` / `jwks_url`.
@@ -112,17 +110,19 @@ Provide **exactly one** of `secret` / `public_key` / `jwks_url`.
 | `jwks_url` | `str \| None` | `None` | Fetch the issuer's JWKS document, pick the key matching `kid`, cache for `jwks_cache_seconds`. |
 | `algorithms` | iterable | `("HS256",)` | Allowed algorithms. The JWT's `alg` header must be in this list. |
 | `issuer` | `str \| None` | `None` | Required `iss` claim when set. |
-| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` claim(s). |
+| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` claim(s); all must be present. |
 | `leeway` | `int` | `0` | Clock-skew tolerance (seconds) for `exp`/`nbf`/`iat`. |
 | `sub_claim` | `str` | `"sub"` | Claim whose value becomes `AuthUser.id`. |
 | `role_claim` | `str \| callable \| None` | `None` | Where to read roles. Callable `(claims) -> Iterable[str]` for nested paths. |
 | `scope_claim` | `str \| callable \| None` | `"scope"` | Where to read scopes (space-separated string or list). |
 | `jwks_cache_seconds` | `int` | `300` | TTL for the cached JWKS document. |
+| `required_claims` | iterable | `()` | Claims a token must carry, e.g. `("exp",)`. |
 | `realm` | `str` | `"lauren"` | Surfaced in error responses. |
 
 `AuthUser.id` is `claims[sub_claim]`; the full decoded payload is preserved
 in `user.claims`; `credential_type` is `"jwt"`. `secret=` only supports HMAC
-algorithms — combining `secret` with RS/ES raises `ValueError`.
+algorithms and `public_key=` refuses them; the wrong combination raises `ValueError`.
+If the JWKS keys cannot be obtained the guard answers 503.
 
 ### `oauth2_introspection(...)`
 
@@ -144,8 +144,7 @@ def oauth2_introspection(
     audience: str | Iterable[str] | None = None,
     realm: str = "lauren",
     timeout_seconds: float = 5.0,
-) -> type:
-    ...
+) -> type: ...
 ```
 
 | Parameter | Type | Default | Description |
@@ -155,9 +154,9 @@ def oauth2_introspection(
 | `sub_claim` | `str` | `"sub"` | Response field used as `AuthUser.id`. |
 | `role_claim` | `str \| None` | `None` | Response field for roles. |
 | `scope_claim` | `str` | `"scope"` | Response field for scopes. |
-| `cache_seconds` | `int` | `60` | Per-token cache TTL (0 disables caching). |
+| `cache_seconds` | `int` | `60` | Per-token cache TTL, never past the token's `exp` (0 disables caching). |
 | `issuer` | `str \| None` | `None` | Required `iss` when set. |
-| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` when set. |
+| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` when set; all must be present. |
 | `realm` | `str` | `"lauren"` | Surfaced in error responses. |
 | `timeout_seconds` | `float` | `5.0` | HTTP timeout for the introspection call. |
 
@@ -175,8 +174,7 @@ def session_cookie(
     cookie_name: str = "lauren_session",
     user_builder: Callable[[Session], AuthUser | None] | None = None,
     realm: str = "lauren",
-) -> type:
-    ...
+) -> type: ...
 ```
 
 | Parameter | Type | Default | Description |
@@ -201,13 +199,9 @@ they raise `ForbiddenError` (403).
 ### `require_authenticated()`
 
 Builds a guard that allows the request iff `request.state.user` is set. It
-is a **factory** — call it like the others:
+is a factory, so call it like the others.
 
-```python
-@use_guards(bearer_token(verify=...), require_authenticated())
-@controller("/billing")
-class BillingController: ...
-```
+Attach it with `@use_guards(...)` after an authentication guard.
 
 ### `require_roles(*roles, require_all=False)`
 
@@ -217,12 +211,6 @@ Builds a guard that requires the user to have the given roles.
 |-----------|------|---------|-------------|
 | `*roles` | `str` | — | One or more role names. At least one required. |
 | `require_all` | `bool` | `False` | `False` (default) = at least one role (OR); `True` = all roles (AND). |
-
-```python
-@use_guards(require_roles("admin"))                      # must have 'admin'
-@use_guards(require_roles("admin", "billing.manager"))   # either (OR)
-@use_guards(require_roles("admin", "audit.confirm", require_all=True))  # both
-```
 
 Raises `ForbiddenError` when the check fails.
 
@@ -253,8 +241,7 @@ def csrf(
     cookie_name: str = "lauren_csrf",
     header_name: str = "x-csrf-token",
     safe_methods: Iterable[str] = ("GET", "HEAD", "OPTIONS", "TRACE"),
-) -> type:
-    ...
+) -> type: ...
 ```
 
 Safe methods are exempt. For state-changing methods the cookie and header
@@ -270,16 +257,17 @@ def ip_allowlist(
     *,
     allow: Iterable[str],
     trusted_proxies: Iterable[str] = (),
-) -> type:
-    ...
+) -> type: ...
 ```
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `allow` | iterable | — | CIDR ranges / bare IPs (e.g. `"10.0.0.0/8"`, `"203.0.113.42"`). At least one required. |
-| `trusted_proxies` | iterable | `()` | CIDR ranges of your proxies. When set, `X-Forwarded-For` is honoured (rightmost untrusted hop wins). Empty disables the header. |
+| `trusted_proxies` | iterable | `()` | CIDR ranges of your proxies. When set, `X-Forwarded-For` is honoured if the direct peer is one of them (rightmost untrusted hop wins). Empty disables the header. |
 
 ```python
+from lauren_guards import ip_allowlist
+
 ip_allowlist(allow=["10.0.0.0/8", "127.0.0.1"])
 ip_allowlist(allow=["10.0.0.0/8"], trusted_proxies=["100.64.0.0/10"])
 ```
@@ -291,7 +279,9 @@ ip_allowlist(allow=["10.0.0.0/8"], trusted_proxies=["100.64.0.0/10"])
 ### `AuthUser`
 
 The authenticated principal written to `request.state.user` by every
-authentication guard. Frozen-style `slots` dataclass:
+authentication guard. A mutable `slots` dataclass. `roles` and `scopes` accept any
+iterable and are stored as tuples; a bare string is one role, or a
+space-separated scope list:
 
 ```python
 @dataclass(slots=True)
@@ -311,10 +301,14 @@ Helper methods: `has_role(r)`, `has_any_role(*rs)`, `has_all_roles(*rs)`,
 Explicit state helpers to read/write the principal on `request.state.user`:
 
 ```python
-from lauren_guards import get_user, set_user
+from lauren_guards import AuthUser, get_user, set_user
 
-user = get_user(request)         # AuthUser | None
-set_user(request, auth_user)     # write it back
+
+class HeaderGuard:
+    async def can_activate(self, ctx) -> bool:
+        if get_user(ctx.request) is None:
+            set_user(ctx.request, AuthUser(id=ctx.request.headers["x-user"]))
+        return True
 ```
 
 ---
@@ -352,18 +346,17 @@ class Session:
 
 Process-local `SessionStore`. Fine for development and single-worker
 deployments; use a shared (e.g. Redis) store in multi-worker production.
-Sessions expire lazily at read time; `get` on an expired session removes
-it and returns `None`.
+Expired sessions are removed when read and swept while new ones are created.
 
 ### `sign_cookie(session_id, *, secret) -> str`
 
 Returns `"<id>.<hex-hmac-sha256>"`. Raises `ValueError` if the id contains
-`.`.
+`.` or the secret is empty.
 
 ### `verify_cookie(value, *, secret) -> str | None`
 
 Constant-time HMAC verification. Returns the session id on success,
-`None` on tamper/format errors (does not raise).
+`None` on tamper/format errors. An empty secret raises `ValueError`.
 
 ---
 
@@ -382,6 +375,7 @@ class PasswordHasher(Protocol):
 ### `BcryptHasher(*, rounds=12)`
 
 Requires: `pip install "lauren-guards[bcrypt]"`. `rounds` must be 4–31.
+`hash` raises `ValueError` for passwords over 72 UTF-8 bytes.
 
 ### `Argon2Hasher(*, time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)`
 
@@ -404,9 +398,9 @@ Metadata key constant: `"lauren-guards.authentication.is_public"`.
 
 ### `@public`
 
-Route decorator that sets `IS_PUBLIC_KEY = True` and wraps the handler
-with `NullGuard`. Guards in this package check the metadata and skip
-authentication for the decorated route.
+Decorator for a handler or controller. Lifts the inherited authentication and
+authorization guards of this package; guards at the same level, `csrf` and
+`ip_allowlist` still run. See [Public routes](utilities/public-routes.md).
 
 ---
 

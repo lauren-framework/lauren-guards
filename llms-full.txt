@@ -1,0 +1,359 @@
+# lauren-guards: full reference
+
+Authentication and authorization guards for the Lauren web framework. Everything below is imported
+from `lauren_guards`. Requires Python 3.11+ and `lauren>=1.12.0`.
+
+    pip install lauren-guards            # core
+    pip install "lauren-guards[jwt]"     # jwt_bearer (PyJWT, cryptography)
+    pip install "lauren-guards[http]"    # oauth2_introspection and jwt_bearer(jwks_url=...)
+    pip install "lauren-guards[bcrypt]"  # BcryptHasher
+    pip install "lauren-guards[argon2]"  # Argon2Hasher
+    pip install "lauren-guards[all]"
+
+## Model
+
+- A guard factory returns a singleton-scoped class. Pass it to `@use_guards(...)` on a controller,
+  handler or `@ws_controller`, or to `LaurenFactory.create(..., global_guards=[...])`.
+- Order: global, module, controller, handler; within one `@use_guards`, left to right.
+- Authentication guards set `request.state.user` to an `AuthUser`. Authorization guards read it.
+- Failures raise `UnauthorizedError` (401), `ForbiddenError` (403) or, when JWKS keys cannot be
+  obtained, `ServiceUnavailableError` (503). On a WebSocket the upgrade is refused.
+- `verify` callables may be sync or async. Returning `None` means 401. An exception also means 401
+  and is logged on the `lauren_guards` logger; `UnauthorizedError` passes through unchanged.
+- Configuration errors raise `ValueError` or `ImportError` from the factory.
+
+```python
+from lauren import LaurenFactory, Request, controller, get, module, use_guards
+from lauren_guards import AuthUser, bearer_token, public, require_roles
+
+
+async def verify(token: str) -> AuthUser | None:
+    return AuthUser(id="u1", roles=("admin",)) if token == "ok" else None
+
+
+@use_guards(bearer_token(verify=verify))
+@controller("/api")
+class ApiController:
+    @get("/me")
+    async def me(self, request: Request) -> dict:
+        return {"id": request.state.user.id}
+
+    @get("/admin")
+    @use_guards(require_roles("admin"))
+    async def admin(self) -> dict:
+        return {"ok": True}
+
+    @get("/health")
+    @public
+    async def health(self) -> dict:
+        return {"ok": True}
+
+
+@module(controllers=[ApiController])
+class AppModule:
+    pass
+
+
+app = LaurenFactory.create(AppModule)
+```
+
+## Principal
+
+### `AuthUser`
+
+```python
+@dataclass(slots=True)
+class AuthUser:
+    id: str
+    roles: tuple[str, ...] = ()
+    scopes: tuple[str, ...] = ()
+    claims: dict[str, Any] = field(default_factory=dict)
+    credential_type: str = "unknown"
+```
+
+Any iterable of strings is accepted for `roles` and `scopes` and stored as a tuple. A bare string
+is one role, or a space-separated scope list. Methods: `has_role`, `has_any_role`,
+`has_all_roles`, `has_scope`, `has_all_scopes`.
+
+### `get_user(request)`
+
+The `AuthUser` on `request.state`, or `None`. Also accepts a `WebSocket`.
+
+### `set_user(request, user)`
+
+Stores the principal; for custom authentication guards.
+
+## Public routes
+
+### `public`
+
+Decorator for a handler or controller. Lifts this package's authentication and authorization guards
+inherited from a wider level: controller, module or global guards for a handler; module or global
+guards for a controller. Guards at the same level as `@public` still run. `csrf` and
+`ip_allowlist` always run.
+
+### `IS_PUBLIC_KEY`
+
+The metadata key `@public` sets. A custom guard honours it with
+`if ctx.get_metadata(IS_PUBLIC_KEY, False): return True`.
+
+## Authentication guards
+
+### `bearer_token`
+
+```python
+def bearer_token(
+    *,
+    verify: BearerVerifier,
+    realm: str = "lauren",
+    error_description: bool = False,
+) -> type: ...
+```
+
+`verify(token) -> AuthUser | None`. Every 401 carries `WWW-Authenticate: Bearer realm="..."`.
+`error_description=True` adds a reason to the error detail and the challenge.
+
+### `basic_auth`
+
+```python
+def basic_auth(*, verify: BasicVerifier, realm: str = "lauren") -> type: ...
+```
+
+`verify(username, password) -> AuthUser | None`. A sync verifier runs in a worker thread because
+password hashing is slow; an async one must offload it with `asyncio.to_thread`. Check a dummy hash
+for unknown users to keep response time flat.
+
+### `basic_auth_challenge_handler`
+
+Exception handler for `global_exception_handlers`. Adds `WWW-Authenticate: Basic` to every 401 so
+browsers show their login dialog; other challenges on the error are kept after it.
+
+### `api_key`
+
+```python
+def api_key(
+    *,
+    verify: KeyVerifier,
+    locations: Iterable[KeyLocation] = ("header",),
+    header_name: str = "x-api-key",
+    query_name: str = "api_key",
+    cookie_name: str = "api_key",
+) -> type: ...
+```
+
+Locations are `"header"`, `"query"` and `"cookie"`, tried in order; the first non-blank value wins.
+Query keys end up in access logs.
+
+### `jwt_bearer`
+
+```python
+def jwt_bearer(
+    *,
+    secret: str | bytes | None = None,
+    public_key: str | bytes | None = None,
+    jwks_url: str | None = None,
+    algorithms: Iterable[str] = ("HS256",),
+    issuer: str | None = None,
+    audience: str | Iterable[str] | None = None,
+    leeway: int = 0,
+    sub_claim: str = "sub",
+    role_claim: str | Callable[[dict], Iterable[str]] | None = None,
+    scope_claim: str | Callable[[dict], Iterable[str]] | None = "scope",
+    jwks_cache_seconds: int = 300,
+    realm: str = "lauren",
+    required_claims: Iterable[str] = (),
+) -> type: ...
+```
+
+- Exactly one of `secret`, `public_key` (PEM) and `jwks_url`. `secret` accepts HMAC algorithms only,
+  `public_key` refuses them. Always pass `algorithms` for RSA/EC keys.
+- `exp`, `nbf` and `iat` are checked when present. `required_claims=("exp",)` makes `exp` mandatory.
+- Every audience listed must be in the token. A token with `aud` is rejected if `audience` is unset.
+- A string role claim is one role; a string scope claim is split on spaces. A callable covers
+  nested claims, and one that raises grants nothing.
+- JWKS: fetched on first use, cached for `jwks_cache_seconds`. An unknown `kid` forces at most one
+  refresh per 10 seconds. If the issuer is down, cached keys are used for up to an hour past
+  the TTL, then the guard answers 503. Encryption keys and unsupported keys are skipped.
+
+### `oauth2_introspection`
+
+```python
+def oauth2_introspection(
+    *,
+    introspection_url: str,
+    client_id: str,
+    client_secret: str,
+    sub_claim: str = "sub",
+    role_claim: str | None = None,
+    scope_claim: str = "scope",
+    cache_seconds: int = 60,
+    issuer: str | None = None,
+    audience: str | Iterable[str] | None = None,
+    realm: str = "lauren",
+    timeout_seconds: float = 5.0,
+) -> type: ...
+```
+
+RFC 7662. `active` must be the JSON value `true`. Responses are cached per token digest for
+`cache_seconds`, never past the response's `exp`; a revoked token works until then. `0` disables
+the cache. A failed introspection call is a 401.
+
+### `session_cookie`
+
+```python
+def session_cookie(
+    *,
+    store: SessionStore,
+    secret: str | bytes,
+    cookie_name: str = "lauren_session",
+    user_builder: SessionUserBuilder | None = None,
+    realm: str = "lauren",
+) -> type: ...
+```
+
+Reads a cookie made by `sign_cookie`, loads the session and rejects an expired one. The default
+builder uses `session.user_id`, `session.data["roles"]` and `session.data["scopes"]`.
+
+### `sign_cookie`
+
+```python
+def sign_cookie(session_id: str, *, secret: str | bytes) -> str: ...
+```
+
+Returns `"<id>.<hmac>"`. `ValueError` for an empty secret or an id containing `"."`.
+
+### `verify_cookie`
+
+```python
+def verify_cookie(value: str, *, secret: str | bytes) -> str | None: ...
+```
+
+The id, or `None` when the value was not signed with `secret`.
+
+## Authorization guards
+
+### `require_authenticated`
+
+```python
+def require_authenticated() -> type: ...
+```
+
+401 without an `AuthUser`.
+
+### `require_roles`
+
+```python
+def require_roles(*roles: str, require_all: bool = False) -> type: ...
+```
+
+Any of the roles, or all with `require_all=True`. 401 without a user, 403 without the role.
+
+### `require_scopes`
+
+```python
+def require_scopes(*scopes: str, require_all: bool = True) -> type: ...
+```
+
+All of the scopes, or any with `require_all=False`.
+
+## Cross-cutting guards
+
+### `csrf`
+
+```python
+def csrf(
+    *,
+    cookie_name: str = "lauren_csrf",
+    header_name: str = "x-csrf-token",
+    safe_methods: Iterable[str] = ("GET", "HEAD", "OPTIONS", "TRACE"),
+) -> type: ...
+```
+
+Double-submit cookie: 403 unless cookie and header match. Your login flow sets the cookie. Use the
+`__Host-` cookie prefix so sibling subdomains cannot plant one. Does not protect WebSockets.
+
+### `ip_allowlist`
+
+```python
+def ip_allowlist(
+    *,
+    allow: Iterable[str],
+    trusted_proxies: Iterable[str] = (),
+) -> type: ...
+```
+
+CIDR ranges or addresses. `X-Forwarded-For` is read only when the direct peer is in
+`trusted_proxies`; the rightmost untrusted hop is the client. An unparseable hop is a 403.
+
+## Sessions
+
+### `Session`
+
+```python
+@dataclass(slots=True)
+class Session:
+    id: str
+    user_id: str
+    data: dict[str, Any] = field(default_factory=dict)
+    created_at: float = field(default_factory=time.time)
+    expires_at: float | None = None
+```
+
+### `SessionStore`
+
+```python
+class SessionStore(Protocol):
+    async def create(
+        self,
+        *,
+        user_id: str,
+        data: dict[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+    ) -> Session: ...
+
+    async def get(self, session_id: str) -> Session | None: ...
+
+    async def delete(self, session_id: str) -> None: ...
+```
+
+### `InMemorySessionStore`
+
+One process only. Expired sessions are swept while new ones are created. A session created without
+`ttl_seconds` lives until deleted.
+
+## Passwords and tokens
+
+### `PasswordHasher`
+
+```python
+class PasswordHasher(Protocol):
+    def hash(self, password: str) -> str: ...
+
+    def verify(self, password: str, hashed: str) -> bool: ...
+```
+
+### `BcryptHasher`
+
+`BcryptHasher(*, rounds=12)`. `hash` raises `ValueError` above 72 UTF-8 bytes. `verify` returns
+`False` for a wrong password or a malformed hash.
+
+### `Argon2Hasher`
+
+`Argon2Hasher(*, time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)`.
+
+### `generate_token`
+
+```python
+def generate_token(length: int = 32) -> str: ...
+```
+
+URL-safe random string of about `length` characters; at least 8.
+
+### `__version__`
+
+The installed version.
+
+## Working on this repository
+
+Never run the full test suite locally; it runs in GitHub Actions on `dev`. Locally: `uv run nox`
+(static gates) and `uv run nox -s tests_target -- <test files>`. See `AGENTS.md`.

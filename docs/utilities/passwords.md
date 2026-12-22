@@ -8,6 +8,7 @@ common `PasswordHasher` protocol, plus a secure token generator.
 ```python
 from typing import Protocol
 
+
 class PasswordHasher(Protocol):
     def hash(self, password: str) -> str: ...
     def verify(self, password: str, hashed: str) -> bool: ...
@@ -23,8 +24,24 @@ Depend on the protocol, not the concrete class, so hashers can be swapped:
 ```python
 from lauren_guards import PasswordHasher
 
+
 def auth_service(hasher: PasswordHasher): ...
 ```
+
+## Do not block the event loop
+
+Hashing takes tens to hundreds of milliseconds of CPU. In async code run it in
+a thread; both libraries release the GIL:
+
+```python
+import asyncio
+
+
+async def check(hasher: PasswordHasher, password: str, stored: str) -> bool:
+    return await asyncio.to_thread(hasher.verify, password, stored)
+```
+
+A sync verifier passed to `basic_auth` is moved to a thread for you.
 
 ## `BcryptHasher(*, rounds=12)`
 
@@ -33,12 +50,17 @@ Requires: `pip install "lauren-guards[bcrypt]"`.
 ```python
 from lauren_guards import BcryptHasher
 
-hasher = BcryptHasher(rounds=12)   # 4..31; 12 is a sensible modern baseline
+hasher = BcryptHasher(rounds=12)  # 4..31; 12 is a sensible modern baseline
 
 stored = hasher.hash("hunter2")
 assert hasher.verify("hunter2", stored) is True
 assert hasher.verify("wrong", stored) is False
 ```
+
+bcrypt reads at most 72 bytes, so `hash` raises `ValueError` for a longer
+password (count UTF-8 bytes, not characters). `verify` still accepts hashes
+that older bcrypt versions made from longer passwords. Use `Argon2Hasher` if
+you need long passphrases.
 
 `rounds` is the bcrypt cost factor (must be 4–31). Each hash uses a random
 salt, so the same password hashes differently every time.
@@ -50,7 +72,7 @@ Requires: `pip install "lauren-guards[argon2]"`.
 ```python
 from lauren_guards import Argon2Hasher
 
-hasher = Argon2Hasher()   # defaults follow the OWASP cheat sheet
+hasher = Argon2Hasher()  # defaults follow the OWASP cheat sheet
 ```
 
 Parameters (all keyword-only, all optional):
@@ -74,7 +96,7 @@ URL-safe, cryptographically secure random token (wraps
 ```python
 from lauren_guards import generate_token
 
-token = generate_token()              # ~32 chars, URL-safe
+token = generate_token()  # ~32 chars, URL-safe
 session_id = generate_token(48)
 ```
 

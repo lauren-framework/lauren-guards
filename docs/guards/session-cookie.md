@@ -12,8 +12,7 @@ def session_cookie(
     cookie_name: str = "lauren_session",
     user_builder: Callable[[Session], AuthUser | None] | None = None,
     realm: str = "lauren",
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -29,13 +28,15 @@ def session_cookie(
 ## Usage
 
 ```python
+import os
+
 from lauren_guards import InMemorySessionStore, session_cookie
 
 store = InMemorySessionStore()
 
 SessionGuard = session_cookie(
     store=store,
-    secret="my-hmac-secret",
+    secret=os.environ["SESSION_SECRET"],
     cookie_name="lauren_session",
 )
 ```
@@ -49,22 +50,34 @@ from lauren import Response
 from lauren_guards import InMemorySessionStore, session_cookie, sign_cookie
 
 store = InMemorySessionStore()
-SECRET = "my-hmac-secret"
+SECRET = os.environ["SESSION_SECRET"]  # at least 32 random bytes
 SessionGuard = session_cookie(store=store, secret=SECRET)
 
 
-async def login(request, username: str) -> Response:
+# Call this after checking the password.
+async def start_session(username: str) -> Response:
     session = await store.create(user_id=username, ttl_seconds=3600)
     signed = sign_cookie(session.id, secret=SECRET)
     return Response.json({"ok": True}).with_cookie(
-        "lauren_session", signed,
-        http_only=True, secure=True, same_site="lax",
+        "lauren_session",
+        signed,
+        http_only=True,
+        secure=True,
+        same_site="lax",
     )
 ```
 
 Note the cookie flags: `http_only=True` keeps JavaScript away from the
 session id, `secure=True` restricts it to HTTPS, and `same_site="lax"`
 adds CSRF mitigation.
+
+## Session fixation and logout
+
+- Create a **new** session on every login and whenever privileges change, then `await store.delete(old_id)`.
+  Reusing an id that existed before login lets whoever planted it share the session.
+- Log out by deleting the session from the store. Removing only the cookie leaves the session valid.
+- Pair the guard with [csrf](../cross-cutting/csrf.md) on routes that change state.
+- A cross-site page can open a WebSocket with the user's cookies. On a gateway, check `Origin` as well.
 
 ## How the guard validates requests
 

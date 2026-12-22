@@ -12,8 +12,7 @@ def api_key(
     header_name: str = "x-api-key",
     query_name: str = "api_key",
     cookie_name: str = "api_key",
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -21,7 +20,7 @@ def api_key(
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `verify` | callable | — | Sync or async `(key) -> AuthUser \| None`. |
-| `locations` | iterable | `("header",)` | Where to look, in order. Permitted values: `"header"`, `"query"`, `"cookie"`. The first location yielding a non-empty value wins. |
+| `locations` | iterable | `("header",)` | Where to look, in order. Permitted values: `"header"`, `"query"`, `"cookie"`. The first location with a non-blank value wins. |
 | `header_name` | `str` | `"x-api-key"` | Header name (when `"header"` is in `locations`). |
 | `query_name` | `str` | `"api_key"` | Query parameter name (when `"query"` is in `locations`). |
 | `cookie_name` | `str` | `"api_key"` | Cookie name (when `"cookie"` is in `locations`). |
@@ -37,10 +36,13 @@ API_KEYS = {
     "key-xyz789": AuthUser(id="service-b", scopes=("read", "write")),
 }
 
+
 def verify_key(key: str) -> AuthUser | None:
     return API_KEYS.get(key)
 
+
 ApiKeyGuard = api_key(verify=verify_key)
+
 
 @use_guards(ApiKeyGuard)
 @controller("/v1")
@@ -49,9 +51,11 @@ class V1Controller:
     async def data(self) -> dict:
         return {"payload": "..."}
 
+
 @module(controllers=[V1Controller])
 class AppModule:
     pass
+
 
 app = LaurenFactory.create(AppModule)
 ```
@@ -79,6 +83,23 @@ curl "http://localhost:8000/v1/data?api_key=key-abc123"
 
 > Prefer header or cookie locations: keys in query strings end up in access
 > logs at every hop.
+
+## Storing keys
+
+Store a digest of each key rather than the key itself, and look the digest up:
+
+```python
+import hashlib
+
+KEY_OWNERS = {hashlib.sha256(b"key-abc123").hexdigest(): "service-a"}
+
+
+def verify_digest(key: str) -> AuthUser | None:
+    owner = KEY_OWNERS.get(hashlib.sha256(key.encode()).hexdigest())
+    return AuthUser(id=owner, credential_type="api_key") if owner else None
+```
+
+A leaked database then does not contain usable keys. API keys are random, so a fast hash is enough; passwords need [BcryptHasher](../utilities/passwords.md).
 
 ## Key rotation
 

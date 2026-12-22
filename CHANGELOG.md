@@ -5,6 +5,78 @@ All notable changes to `lauren-guards` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+An audit of the whole package. Several of the fixes below close ways around a guard; upgrade if
+you use `ip_allowlist` with `trusted_proxies`, `oauth2_introspection`, or string-valued roles.
+
+### Security
+
+- `ip_allowlist` with `trusted_proxies` read `X-Forwarded-For` from **any** peer, so a client that
+  reached the application directly could claim an allowed address. The header now counts only when
+  the direct peer is a trusted proxy, as documented. Repeated header lines are all read, and a hop
+  that is not an address is denied instead of falling back to the proxy's own address.
+- `AuthUser(roles="nonadmin")` satisfied `require_roles("admin")`, because a bare string was
+  searched for substrings. `roles` and `scopes` are now always tuples.
+- `jwt_bearer` split a string role claim on spaces, so the single role `"not admin"` granted
+  `admin`. A string is now one role. Scope strings are still split.
+- `jwt_bearer(audience=[...])` accepted a token with *any* of the audiences; it now requires all of
+  them, as documented.
+- `oauth2_introspection` accepted any truthy `active`, including the string `"false"`. Only `true`
+  is accepted. Cached responses no longer outlive the token's `exp`, are keyed by token digest,
+  and rejected tokens can no longer push valid ones out of the cache.
+- Empty secrets are refused by `jwt_bearer`, `session_cookie`, `sign_cookie`, `verify_cookie` and
+  `oauth2_introspection`. An unset environment variable used to make every token forgeable.
+- `jwt_bearer(public_key=...)` refuses HMAC algorithms, `alg: none` is refused in `algorithms`, a
+  JWKS key is used only with algorithms of its own type, and unknown critical headers are rejected.
+- An unknown `kid` forces at most one JWKS refresh per 10 seconds. Previously every such token
+  made the application call the issuer and discard its cached keys.
+- `session_cookie` checks `Session.expires_at` itself, so a store that forgets to does not keep
+  sessions alive. `InMemorySessionStore` sweeps expired sessions instead of keeping them forever.
+- A denied `ip_allowlist` response no longer lists the allowed ranges.
+- PyJWT 2.10.0 (CVE-2024-53861) is excluded from the `jwt` extra.
+
+### Added
+
+- `jwt_bearer(required_claims=...)`, for example `("exp",)` to reject tokens that never expire.
+- `WWW-Authenticate: Bearer` challenges on the 401 responses of `bearer_token`, `jwt_bearer` and
+  `oauth2_introspection`.
+- `api_key`, `session_cookie` and `ip_allowlist` work on WebSocket gateways, where they used to
+  refuse every connection that needed a cookie, a query parameter or the client address.
+- Exceptions swallowed into a 401 are logged on the `lauren_guards` logger.
+- `llms.txt`, `llms-full.txt`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md` and a
+  usage skill.
+
+### Changed
+
+- **Requires `lauren>=1.12.0`** (was 1.0.0).
+- `@public` now works: no guard honoured it before. It lifts inherited authentication and
+  authorization guards; guards at the same level, `csrf` and `ip_allowlist` still run. Check
+  existing uses of `@public` before upgrading, because those routes become reachable.
+- A sync `basic_auth` verifier runs in a worker thread and must be thread-safe.
+- `jwt_bearer` answers 503 when the JWKS endpoint is unavailable and no usable keys are cached (was
+  500), and keeps using cached keys for up to an hour past their TTL.
+- A `public_key` that cannot be used, an empty `audience` and control characters in `realm` raise
+  `ValueError` when the guard is built. `jwt_bearer(jwks_url=...)` without `httpx` raises
+  `ImportError` there too.
+- `BcryptHasher.hash` raises `ValueError` above 72 bytes on every bcrypt version. `verify` still
+  accepts hashes that older versions made from longer passwords.
+- `basic_auth_challenge_handler` keeps other headers of the error and quotes the realm.
+
+### Fixed
+
+- Non-ASCII bytes in a session cookie, a CSRF header or Basic credentials caused a 500.
+- One unsupported or encryption key in a JWKS document made every request fail.
+- A JWT whose algorithm does not fit the key caused a 500; it is a 401.
+- Sync callables that return an awaitable work as verifiers.
+- A blank `api_key` header no longer hides a key in a later location.
+- IPv4-mapped IPv6 addresses and `ip:port` entries are understood by `ip_allowlist`.
+- Documentation examples run, and signatures match the code.
+
+### Removed
+
+- The published `dev` extra; development tools moved to a dependency group.
+
 ## [0.1.1] — 2026-08-22
 
 ### Changed

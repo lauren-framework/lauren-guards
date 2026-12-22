@@ -5,8 +5,7 @@
 ## Signature
 
 ```python
-def require_scopes(*scopes: str, require_all: bool = True) -> type:
-    ...
+def require_scopes(*scopes: str, require_all: bool = True) -> type: ...
 ```
 
 ## Semantics
@@ -22,9 +21,11 @@ scope.
 ## Examples
 
 ```python
-@use_guards(require_scopes("items.read"))                    # must have items.read
-@use_guards(require_scopes("items.read", "items.write"))     # both (default AND)
-@use_guards(require_scopes("manage", "audit", require_all=False))  # either
+from lauren_guards import require_scopes
+
+CanRead = require_scopes("items.read")
+CanEdit = require_scopes("items.read", "items.write")  # both (default)
+CanAudit = require_scopes("manage", "audit", require_all=False)  # either
 ```
 
 ## Where scopes come from
