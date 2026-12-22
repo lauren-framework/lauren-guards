@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 from lauren.exceptions import UnauthorizedError
 
 from lauren_guards import (
@@ -18,7 +17,6 @@ from lauren_guards import (
 )
 
 from ..conftest import build_request, make_ctx
-
 
 SECRET = "topsecret"
 
@@ -40,7 +38,7 @@ class TestCookieSigning:
     def test_tampered_id_returns_none(self):
         cookie = sign_cookie("sid-abc", secret=SECRET)
         # Replace the id while keeping the signature.
-        sid, sep, sig = cookie.partition(".")
+        sig = cookie.partition(".")[2]
         tampered = f"sid-xyz.{sig}"
         assert verify_cookie(tampered, secret=SECRET) is None
 

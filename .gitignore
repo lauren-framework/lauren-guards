@@ -14,8 +14,6 @@ wheels/
 pip-wheel-metadata/
 
 # MISC
-.python-version
-uv.lock
 .nox/
 ai-slave.sh
 
@@ -59,4 +57,7 @@ env/
 site/
 
 # Local scratch virtualenvs
+# Workspace-local uv cache
+.cache/
+
 .venv*/

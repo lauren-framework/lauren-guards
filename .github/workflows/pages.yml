@@ -1,20 +1,13 @@
 name: Docs (GitHub Pages)
 
-# Build the mkdocs site with `nox -s docs` and deploy it to GitHub Pages
-# on every push to main. The site lives at
-# https://lauren-framework.github.io/lauren-guards/.
-#
-# One-time repo settings (Settings -> Pages):
-#   Source: "GitHub Actions"  (deployments come from this workflow)
-
+# Publishes https://lauren-framework.github.io/lauren-guards/ from `main`.
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write  # required for actions/deploy-pages
 
 concurrency:
   group: pages
@@ -22,28 +15,31 @@ concurrency:
 
 jobs:
   build:
-    name: Build docs
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          python-version: "3.12"
-      - run: uv tool install nox
-      - name: Build site (mkdocs --strict)
-        run: nox -s docs
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+      - run: uv run --frozen nox -s docs
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
         with:
           path: site/
 
   deploy:
-    name: Deploy to GitHub Pages
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5

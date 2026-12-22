@@ -8,30 +8,44 @@ though its controller is protected. `lauren-guards` provides the
 
 ```python
 from lauren import controller, get, use_guards
-from lauren_guards import bearer_token, public
+from lauren_guards import AuthUser, bearer_token, public
+
+
+def verify_token(token: str) -> AuthUser | None:
+    return AuthUser(id="u1") if token == "ok" else None
+
 
 BearerGuard = bearer_token(verify=verify_token)
+
 
 @use_guards(BearerGuard)
 @controller("/api")
 class ApiController:
     @get("/status")
-    @public                    # exempt — no token needed
+    @public  # exempt — no token needed
     async def health(self) -> dict:
         return {"status": "ok"}
 
     @get("/profile")
-    async def profile(self) -> dict:   # still requires token
+    async def profile(self) -> dict:  # still requires token
         return {"user": "..."}
 ```
 
-`@public` does two things:
+## What it lifts
 
-1. Sets the `IS_PUBLIC_KEY` metadata key to `True` on the handler.
-2. Wraps the handler with `NullGuard`, which always allows.
+`@public` lifts the **authentication and authorization** guards of this package that the target
+*inherits*:
 
-All authentication guards in this package check `IS_PUBLIC_KEY` at the
-start of `can_activate` and skip authentication when it's set.
+| `@public` on | Lifts guards from | Still runs |
+|---|---|---|
+| a handler | its controller, module and the application | guards on the handler itself |
+| a controller | its module and the application | guards on the controller and its handlers |
+
+- A guard at the same level as `@public` was asked for explicitly, so the contradiction denies
+  rather than opens the route.
+- [`csrf`](../cross-cutting/csrf.md) and [`ip_allowlist`](../cross-cutting/ip-allowlist.md) always run.
+  They do not depend on who the caller is.
+- `request.state.user` is not set on a public route, even if the client sent a valid credential.
 
 ## `IS_PUBLIC_KEY`
 
@@ -46,6 +60,7 @@ Custom guards can honour the same flag:
 ```python
 from lauren_guards import IS_PUBLIC_KEY
 
+
 class MyCustomGuard:
     async def can_activate(self, ctx) -> bool:
         if ctx.get_metadata(IS_PUBLIC_KEY, False):
@@ -53,14 +68,6 @@ class MyCustomGuard:
         # ... your authentication logic ...
         return True
 ```
-
-## Caveats
-
-- `@public` opts a route **out** of the guards applied at the controller
-  level; the guards don't run for that route at all.
-- Put `@public` below the route decorators in the same stacking as other
-  decorators; order relative to `@get(...)`/`@post(...)` follows the usual
-  decorator composition rules.
 
 ## Related
 

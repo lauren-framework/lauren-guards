@@ -1,0 +1,8 @@
+# setuptools-scm hands every tracked file to the sdist, so start from nothing and
+# allow only what a user of the package needs. scripts/check_dist.py enforces it.
+global-exclude *
+include CHANGELOG.md
+include LICENSE
+include README.md
+include pyproject.toml
+recursive-include lauren_guards *.py py.typed

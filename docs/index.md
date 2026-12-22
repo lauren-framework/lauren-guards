@@ -1,6 +1,6 @@
 # lauren-guards
 
-**Batteries-included authentication and authorization guards for the [Lauren](https://py-lauren.dev) web framework.**
+**Batteries-included authentication and authorization guards for the [Lauren](https://lauren-py.dev) web framework.**
 
 Every production service eventually needs the same cross-cutting auth concerns. `lauren-guards` ships them all as first-class Lauren guards so you can wire them in with a single decorator. The full site lives at [https://lauren-framework.github.io/lauren-guards/](https://lauren-framework.github.io/lauren-guards/).
 
@@ -12,8 +12,9 @@ Every production service eventually needs the same cross-cutting auth concerns. 
 - **Authorization** — `require_authenticated`, `require_roles`, `require_scopes`.
 - **Cross-cutting** — CSRF (double-submit-cookie), IP allowlist.
 - **Utilities** — `BcryptHasher`, `Argon2Hasher`, `generate_token`, `InMemorySessionStore`.
-- **Public-route bypass** — `@public` decorator and `IS_PUBLIC_KEY` for opt-out routes.
+- **Public-route bypass** — `@public` and `IS_PUBLIC_KEY` lift inherited guards from a route.
 - **DI-managed** — every guard factory returns an `@injectable(scope=SINGLETON)` class; the Lauren DI container owns its lifecycle.
+- **HTTP and WebSocket** — the same guard class protects a controller or a gateway.
 - **Composable** — use guards at the global, controller, or route level; combine multiple guards with `@use_guards(GuardA, GuardB)`.
 
 ---
@@ -27,7 +28,7 @@ pip install lauren-guards
 # JWT support (RS256/HS256/ES256)
 pip install "lauren-guards[jwt]"
 
-# OAuth2 token introspection
+# OAuth2 token introspection, and JWKS for jwt_bearer
 pip install "lauren-guards[http]"
 
 # Password hashing — bcrypt
@@ -48,13 +49,16 @@ pip install "lauren-guards[all]"
 from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren_guards import bearer_token, require_scopes, AuthUser
 
+
 async def verify_token(token: str) -> AuthUser | None:
     """Return an AuthUser if the token is valid, None otherwise."""
     if token == "secret":
         return AuthUser(id="user-1", scopes=("read", "write"))
     return None
 
+
 BearerGuard = bearer_token(verify=verify_token)
+
 
 @use_guards(BearerGuard)
 @controller("/api")
@@ -64,9 +68,11 @@ class ApiController:
     async def profile(self) -> dict:
         return {"ok": True}
 
+
 @module(controllers=[ApiController])
 class AppModule:
     pass
+
 
 app = LaurenFactory.create(AppModule)
 ```
@@ -77,23 +83,20 @@ Take the [getting started](getting-started.md) guide for a longer walkthrough, o
 
 ## Guard architecture
 
-All guards follow Lauren's `GuardProtocol`:
+A guard is a class with `async def can_activate(self, ctx) -> bool`. Returning `False` answers 403; raising an `HTTPError` subclass such as `UnauthorizedError` chooses the response. The guards in this package always raise.
+
+After authentication the principal is on `request.state.user`, where your own guards can read it:
 
 ```python
-class GuardProtocol(Protocol):
-    async def can_activate(self, ctx: ExecutionContext) -> bool: ...
-```
+from lauren import ExecutionContext, Scope, injectable
+from lauren_guards import get_user
 
-Guards can either return `False` (yields 403) or raise an `HTTPError` subclass (e.g., `UnauthorizedError` for 401) to control the exact response.
 
-The `AuthUser` principal record is set on `request.state.user` after successful authentication:
-
-```python
 @injectable(scope=Scope.SINGLETON)
-class MyGuard:
+class TenantGuard:
     async def can_activate(self, ctx: ExecutionContext) -> bool:
-        user = ctx.request.state.get("user")
-        return user is not None
+        user = get_user(ctx.request)
+        return user is not None and "tenant" in user.claims
 ```
 
 ---

@@ -30,12 +30,16 @@ application's responsibility. The pattern is::
         @post("/login")
         async def login(self, body: Json[LoginBody], sessions: Sessions) -> Response:
             # ... verify password ...
-            session_id = await sessions.store.create(user_id="u-42")
-            signed = sign_cookie(session_id, secret=SESSION_SECRET)
+            session = await sessions.store.create(user_id="u-42", ttl_seconds=3600)
+            signed = sign_cookie(session.id, secret=SESSION_SECRET)
             return Response.json({"ok": True}).with_cookie(
                 "lauren_session", signed,
                 http_only=True, secure=True, same_site="lax",
             )
+
+Always create a *new* session at login (and after a privilege change) and
+delete the previous one: reusing an id that existed before authentication is
+how session fixation works.
 
 The matching guard then reads ``lauren_session``, verifies the
 signature, and populates the user.
@@ -43,19 +47,26 @@ signature, and populates the user.
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
-from typing import Any, Awaitable, Callable, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _resolve_verifier, _set_user
+from ._common import (
+    AuthUser,
+    _as_strings,
+    _cookies,
+    _is_public,
+    _resolve_verifier,
+    _set_user,
+    logger,
+)
 from .passwords import generate_token
-
 
 # ---------------------------------------------------------------------------
 # Cookie signing — HMAC-SHA256 prevents the client forging a session id.
@@ -64,6 +75,13 @@ from .passwords import generate_token
 # Format: "<session_id>.<base64url(hmac)>". Tightly controlled so callers
 # don't accidentally introduce ambiguity (e.g. "." appearing inside the id).
 _SEP = "."
+
+
+def _signing_key(secret: str | bytes) -> bytes:
+    """``secret`` as bytes; an empty one would let anybody forge a cookie."""
+    if not secret:
+        raise ValueError("the session signing secret must not be empty")
+    return secret.encode("utf-8") if isinstance(secret, str) else secret
 
 
 def sign_cookie(session_id: str, *, secret: str | bytes) -> str:
@@ -78,9 +96,9 @@ def sign_cookie(session_id: str, *, secret: str | bytes) -> str:
     a session id can't forge a valid cookie without it. Rotate the
     secret to invalidate every active cookie.
     """
+    key = _signing_key(secret)
     if _SEP in session_id:
         raise ValueError(f"session_id must not contain {_SEP!r}; got {session_id!r}")
-    key = secret.encode("utf-8") if isinstance(secret, str) else secret
     sig = hmac.new(key, session_id.encode("utf-8"), sha256).hexdigest()
     return f"{session_id}{_SEP}{sig}"
 
@@ -91,13 +109,15 @@ def verify_cookie(value: str, *, secret: str | bytes) -> str | None:
     Constant-time comparison via :func:`hmac.compare_digest` prevents
     timing attacks against the signature.
     """
-    parts = value.rsplit(_SEP, 1)
-    if len(parts) != 2:
+    key = _signing_key(secret)
+    session_id, sep, sig = value.rpartition(_SEP)
+    if not sep:
         return None
-    session_id, sig = parts
-    key = secret.encode("utf-8") if isinstance(secret, str) else secret
-    expected = hmac.new(key, session_id.encode("utf-8"), sha256).hexdigest()
-    if hmac.compare_digest(sig, expected):
+    raw_id = session_id.encode("utf-8", "surrogatepass")
+    expected = hmac.new(key, raw_id, sha256).hexdigest()
+    # Compare bytes: compare_digest() raises on non-ASCII strings, which any
+    # client can put in a cookie.
+    if hmac.compare_digest(sig.encode("utf-8", "surrogatepass"), expected.encode()):
         return session_id
     return None
 
@@ -127,8 +147,7 @@ class Session:
 class SessionStore(Protocol):
     """Pluggable session store.
 
-    Implementations must be safe under concurrent access. The default
-    in-memory store guards everything with an ``asyncio.Lock``.
+    Implementations must be safe under concurrent access.
     """
 
     async def create(
@@ -144,17 +163,40 @@ class SessionStore(Protocol):
     async def delete(self, session_id: str) -> None: ...
 
 
+# Seconds between sweeps of expired sessions in the in-memory store.
+_SWEEP_INTERVAL = 60.0
+
+
+def _expired(session: Session) -> bool:
+    return session.expires_at is not None and time.time() >= session.expires_at
+
+
 class InMemorySessionStore:
     """Process-local session store.
 
     Fine for development and single-worker deployments. Multi-worker
     production should swap in a Redis-backed store with the same
     surface.
+
+    Expired sessions are dropped when read and swept at most once a minute
+    while new ones are created. A session created without ``ttl_seconds``
+    lives until it is deleted.
     """
 
+    # No lock: no method awaits while touching the dict.
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
-        self._lock = asyncio.Lock()
+        self._next_sweep = 0.0
+
+    def _sweep(self) -> None:
+        """Forget expired sessions whose cookie never came back."""
+        now = time.time()
+        if now < self._next_sweep:
+            return
+        self._next_sweep = now + _SWEEP_INTERVAL
+        for sid, sess in list(self._sessions.items()):
+            if _expired(sess):
+                self._sessions.pop(sid, None)
 
     async def create(
         self,
@@ -173,24 +215,21 @@ class InMemorySessionStore:
             data=dict(data or {}),
             expires_at=expires_at,
         )
-        async with self._lock:
-            self._sessions[sid] = sess
+        self._sweep()
+        self._sessions[sid] = sess
         return sess
 
     async def get(self, session_id: str) -> Session | None:
-        async with self._lock:
-            sess = self._sessions.get(session_id)
-            if sess is None:
-                return None
-            if sess.expires_at is not None and time.time() >= sess.expires_at:
-                # Lazy expiry — drop and return None.
-                del self._sessions[session_id]
-                return None
-            return sess
+        sess = self._sessions.get(session_id)
+        if sess is None:
+            return None
+        if _expired(sess):
+            self._sessions.pop(session_id, None)
+            return None
+        return sess
 
     async def delete(self, session_id: str) -> None:
-        async with self._lock:
-            self._sessions.pop(session_id, None)
+        self._sessions.pop(session_id, None)
 
 
 # ---------------------------------------------------------------------------
@@ -198,9 +237,7 @@ class InMemorySessionStore:
 # ---------------------------------------------------------------------------
 
 
-SessionUserBuilder = Callable[
-    [Session], Awaitable["AuthUser | None"] | "AuthUser | None"
-]
+SessionUserBuilder = Callable[[Session], Awaitable[AuthUser | None] | AuthUser | None]
 
 
 def session_cookie(
@@ -236,14 +273,15 @@ def session_cookie(
     cfg_secret = secret
     cfg_cookie_name = cookie_name
     cfg_realm = realm
+    _signing_key(cfg_secret)  # reject an unusable secret at startup
 
     if user_builder is None:
 
         def _default_builder(sess: Session) -> AuthUser:
             return AuthUser(
                 id=sess.user_id,
-                roles=tuple(sess.data.get("roles", ())),
-                scopes=tuple(sess.data.get("scopes", ())),
+                roles=_as_strings(sess.data.get("roles")),
+                scopes=_as_strings(sess.data.get("scopes"), split=True),
                 claims=dict(sess.data),
                 credential_type="session",
             )
@@ -253,8 +291,10 @@ def session_cookie(
         cfg_builder = _resolve_verifier(user_builder)
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         request = ctx.request
-        cookie_value = request.cookies.get(cfg_cookie_name)
+        cookie_value = _cookies(request).get(cfg_cookie_name)
         if not cookie_value:
             raise UnauthorizedError(
                 "missing session",
@@ -269,7 +309,8 @@ def session_cookie(
             )
 
         sess = await cfg_store.get(session_id)
-        if sess is None:
+        # Checked here as well: a custom store may leave expiry to its backend.
+        if sess is None or _expired(sess):
             raise UnauthorizedError(
                 "session expired or revoked",
                 detail={"realm": cfg_realm},
@@ -280,6 +321,7 @@ def session_cookie(
         except UnauthorizedError:
             raise
         except Exception as exc:
+            logger.warning("session user_builder raised; answering 401", exc_info=exc)
             raise UnauthorizedError(
                 "session user_builder failed",
                 detail={"realm": cfg_realm, "error": type(exc).__name__},

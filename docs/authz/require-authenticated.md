@@ -5,14 +5,21 @@
 ## Signature
 
 ```python
-def require_authenticated() -> type:
-    ...
+def require_authenticated() -> type: ...
 ```
 
 It is a **factory** like the other guards — call it:
 
 ```python
-@use_guards(bearer_token(verify=...), require_authenticated())
+from lauren import controller, use_guards
+from lauren_guards import AuthUser, bearer_token, require_authenticated
+
+
+def verify(token: str) -> AuthUser | None:
+    return AuthUser(id="u1") if token == "ok" else None
+
+
+@use_guards(bearer_token(verify=verify), require_authenticated())
 @controller("/billing")
 class BillingController: ...
 ```
@@ -33,6 +40,7 @@ about specific roles or scopes:
 from lauren import controller, get, use_guards
 from lauren_guards import require_authenticated
 
+
 @use_guards(require_authenticated())
 @controller("/account")
 class AccountController:
@@ -46,7 +54,9 @@ class AccountController:
 `require_authenticated()` is typically redundant next to an
 authentication guard that already raises 401 when no credential is
 present — it shines when combined with guards that might *skip*
-authentication for some routes (e.g. `@public` routes).
+authentication, such as a custom one that accepts anonymous callers.
+On a [`@public`](../utilities/public-routes.md) handler an inherited
+`require_authenticated()` is lifted; one on the handler itself still runs.
 
 ## Related
 

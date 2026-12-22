@@ -20,8 +20,7 @@ def oauth2_introspection(
     audience: str | Iterable[str] | None = None,
     realm: str = "lauren",
     timeout_seconds: float = 5.0,
-) -> type:
-    ...
+) -> type: ...
 ```
 
 **Parameters:**
@@ -34,10 +33,10 @@ def oauth2_introspection(
 | `sub_claim` | `str` | `"sub"` | Response field used for `AuthUser.id`. |
 | `role_claim` | `str \| None` | `None` | Response field for roles. |
 | `scope_claim` | `str` | `"scope"` | Response field for scopes (space-separated or list). |
-| `cache_seconds` | `int` | `60` | Per-token cache TTL; `0` disables caching. |
+| `cache_seconds` | `int` | `60` | Per-token cache TTL, never past the token's own `exp`; `0` disables caching. A revoked token keeps working until the entry expires. |
 | `issuer` | `str \| None` | `None` | Required `iss` in the response when set. |
-| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` in the response when set. |
-| `realm` | `str` | `"lauren"` | Surfaced in error responses. |
+| `audience` | `str \| Iterable[str] \| None` | `None` | Required `aud` in the response when set; all listed audiences must be present. |
+| `realm` | `str` | `"lauren"` | Realm in the `WWW-Authenticate: Bearer` challenge and the error detail. |
 | `timeout_seconds` | `float` | `5.0` | HTTP timeout for the introspection call. |
 
 ## Usage
@@ -48,21 +47,22 @@ from lauren_guards import oauth2_introspection
 
 OAuth2Guard = oauth2_introspection(
     introspection_url="https://auth.example.com/introspect",
-    client_id=os.environ["OAUTH2_CLIENT_ID"],
-    client_secret=os.environ["OAUTH2_CLIENT_SECRET"],
+    client_id=os.environ["CLIENT_ID"],
+    client_secret=os.environ["CLIENT_SECRET"],
 )
 ```
 
 The guard POSTs the bearer token to the introspection endpoint (form-encoded
 `token=`), authenticating as the resource server with HTTP Basic. If the
-response `active` field is not `True`, the guard rejects with 401. On
+response's `active` field is not the JSON value `true`, the guard rejects with 401. On
 success it stamps `AuthUser` (`credential_type="oauth2"`) on
 `request.state.user`.
 
 Failed introspection calls (5xx, malformed JSON, non-object responses)
 are wrapped as `UnauthorizedError`. Successful introspection results are
 cached per token for `cache_seconds` so repeated requests with the same
-token don't hammer the auth server.
+token don't hammer the auth server. Tokens are cached by digest, and rejected
+tokens are kept apart so that a flood of them cannot evict valid ones.
 
 ## When to reach for this guard
 

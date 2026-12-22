@@ -24,8 +24,7 @@ skip it.
 from __future__ import annotations
 
 import base64
-import binascii
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from lauren import (
     ExecutionContext,
@@ -37,8 +36,14 @@ from lauren import (
 )
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _resolve_verifier, _set_user
-
+from ._common import (
+    AuthUser,
+    _is_public,
+    _quote_param,
+    _resolve_verifier,
+    _set_user,
+    logger,
+)
 
 # A verifier returns either:
 # * an :class:`AuthUser` on success;
@@ -46,7 +51,7 @@ from ._common import AuthUser, _resolve_verifier, _set_user
 #   header) but don't match a real user — i.e. wrong password.
 # * raises any exception to signal "treat as 401" (the guard catches and
 #   re-raises as ``UnauthorizedError``).
-BasicVerifier = Callable[[str, str], Awaitable["AuthUser | None"] | "AuthUser | None"]
+BasicVerifier = Callable[[str, str], Awaitable[AuthUser | None] | AuthUser | None]
 
 
 # Stash the configured realm on the request so an upstream exception
@@ -68,7 +73,9 @@ def basic_auth(
     verify:
         Callable ``(username, password) -> AuthUser | None``. Return
         an :class:`AuthUser` on a successful match, ``None`` otherwise.
-        May be sync or async — the guard auto-wraps.
+        May be sync or async. A sync verifier runs in a worker thread, so
+        password hashing does not block the event loop; an async verifier
+        must offload it itself (``await asyncio.to_thread(hasher.verify, …)``).
     realm:
         Realm string used by :func:`basic_auth_challenge_handler` if
         registered. Defaults to ``"lauren"``. Use a concrete name in
@@ -114,10 +121,14 @@ def basic_auth(
 
         basic_auth(verify=verify)
     """
-    cfg_verify = _resolve_verifier(verify)
+    # Sync verifiers usually hash a password: keep that off the event loop.
+    cfg_verify = _resolve_verifier(verify, offload=True)
     cfg_realm = realm
+    _quote_param(cfg_realm)  # reject an unusable realm at startup
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         request = ctx.request
         # Stash the realm so the exception handler can use it.
         try:
@@ -136,11 +147,13 @@ def basic_auth(
         encoded = header[6:].strip()
         try:
             decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError):
+        except ValueError:
+            # binascii.Error, UnicodeDecodeError, or the plain ValueError that
+            # b64decode raises for non-ASCII input.
             raise UnauthorizedError(
                 "malformed Basic credentials",
                 detail={"realm": cfg_realm},
-            )
+            ) from None
 
         # The first colon separates username from password — passwords
         # are allowed to contain colons.
@@ -157,6 +170,7 @@ def basic_auth(
             # User code chose to raise an explicit 401; let it through.
             raise
         except Exception as exc:
+            logger.warning("basic_auth verifier raised; answering 401", exc_info=exc)
             # A bug in the verifier — surface as 401 so it doesn't
             # leak stack traces, but include the type for log triage.
             raise UnauthorizedError(
@@ -203,10 +217,10 @@ class basic_auth_challenge_handler:
     to every 401 response.
 
     Browsers only show their built-in credential prompt when the 401
-    response carries a ``WWW-Authenticate`` header. The Lauren error
-    catalog doesn't have a general ``headers=`` slot on
-    :class:`UnauthorizedError`, so we attach the header here, where
-    the response is built.
+    response carries a ``WWW-Authenticate: Basic`` header. That prompt is
+    unwelcome in a pure API, so it is opt-in through this handler. Headers
+    the error already carries (such as a ``Bearer`` challenge) are kept
+    after the Basic one.
 
     The handler reads the realm from ``request.state`` (where the
     :func:`basic_auth` guard stashes it) so different routes can
@@ -240,10 +254,14 @@ class basic_auth_challenge_handler:
                 if isinstance(stashed, str) and stashed:
                     realm = stashed
 
-        body = exc.to_payload()
-        return Response.json(body, status=401).with_header(
-            "www-authenticate", f'Basic realm="{realm}", charset="UTF-8"'
+        response = Response.json(exc.to_payload(), status=401)
+        headers = response.headers.mutable_copy()
+        headers.append(
+            "www-authenticate", f'Basic realm={_quote_param(realm)}, charset="UTF-8"'
         )
+        for name, value in exc.headers:
+            headers.append(name, value)
+        return Response(response.body, status=401, headers=headers)
 
 
 __all__ = ["basic_auth", "basic_auth_challenge_handler", "BasicVerifier"]

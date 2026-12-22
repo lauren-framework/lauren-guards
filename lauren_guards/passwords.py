@@ -64,6 +64,9 @@ class PasswordHasher(Protocol):
 # ---------------------------------------------------------------------------
 
 
+_BCRYPT_MAX_BYTES = 72
+
+
 class BcryptHasher:
     """Hash and verify passwords with bcrypt.
 
@@ -78,7 +81,7 @@ class BcryptHasher:
             opted into the ``[argon2]`` extra instead.
     """
 
-    __slots__ = ("_rounds", "_bcrypt")
+    __slots__ = ("_bcrypt", "_rounds")
 
     def __init__(self, *, rounds: int = 12) -> None:
         try:
@@ -94,13 +97,24 @@ class BcryptHasher:
         self._bcrypt = bcrypt
 
     def hash(self, password: str) -> str:
+        """Hash ``password``; more than 72 UTF-8 bytes raise ``ValueError``.
+
+        bcrypt ignores everything after byte 72. bcrypt 5 refuses such input
+        and bcrypt 4 truncated it silently; refusing on both keeps two long
+        passwords with a common prefix from being interchangeable.
+        """
+        raw = password.encode("utf-8")
+        if len(raw) > _BCRYPT_MAX_BYTES:
+            raise ValueError("bcrypt passwords must not exceed 72 bytes")
         salt = self._bcrypt.gensalt(rounds=self._rounds)
-        return self._bcrypt.hashpw(password.encode("utf-8"), salt).decode("ascii")
+        return self._bcrypt.hashpw(raw, salt).decode("ascii")
 
     def verify(self, password: str, hashed: str) -> bool:
         try:
+            # Truncate like bcrypt < 5 did, so hashes it stored for longer
+            # passwords keep verifying.
             return self._bcrypt.checkpw(
-                password.encode("utf-8"), hashed.encode("ascii")
+                password.encode("utf-8")[:_BCRYPT_MAX_BYTES], hashed.encode("ascii")
             )
         except (ValueError, TypeError):
             # Malformed hash — treat as a non-match so the caller can
@@ -161,7 +175,7 @@ class Argon2Hasher:
 
     def verify(self, password: str, hashed: str) -> bool:
         try:
-            from argon2.exceptions import VerifyMismatchError, InvalidHashError
+            from argon2.exceptions import InvalidHashError, VerifyMismatchError
         except ImportError:  # pragma: no cover
             return False
         try:
