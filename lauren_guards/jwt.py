@@ -37,18 +37,47 @@ guard works with any issuer:
 
 from __future__ import annotations
 
-import asyncio
-import time
-from typing import Any, Callable, Iterable
+import warnings
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _set_user
-
+from ._common import (
+    AuthUser,
+    _as_strings,
+    _bearer_challenge,
+    _is_public,
+    _set_user,
+    logger,
+)
+from ._jwks import JwksCache
 
 # All HMAC algorithms work without ``cryptography``; the rest need it.
 _HMAC_ALGS = frozenset({"HS256", "HS384", "HS512"})
+
+
+def _check_public_key(key: str | bytes, algorithms: tuple[str, ...]) -> None:
+    """Fail at startup when ``key`` cannot verify any of ``algorithms``."""
+    import jwt as _pyjwt
+
+    if any(a in _HMAC_ALGS for a in algorithms):
+        # The classic algorithm-confusion setup: a public value as HMAC secret.
+        raise ValueError(
+            "jwt_bearer with public_key= does not support HMAC algorithms; pass "
+            f'e.g. algorithms=("RS256",). Got {algorithms!r}'
+        )
+    failure: Exception | None = None
+    for name in algorithms:
+        try:
+            _pyjwt.get_algorithm_by_name(name).prepare_key(key)
+            return
+        except Exception as exc:  # PyJWT and cryptography share no base class
+            failure = exc
+    raise ValueError(
+        f"jwt_bearer public_key= is not usable with {algorithms!r}: {failure}"
+    ) from failure
 
 
 def jwt_bearer(
@@ -65,6 +94,7 @@ def jwt_bearer(
     scope_claim: str | Callable[[dict], Iterable[str]] | None = "scope",
     jwks_cache_seconds: int = 300,
     realm: str = "lauren",
+    required_claims: Iterable[str] = (),
 ) -> type:
     """Build a configured JWT bearer-token guard class.
 
@@ -83,7 +113,10 @@ def jwt_bearer(
     jwks_url:
         URL of a JWKS document; the guard fetches it on first use,
         picks the key matching the JWT's ``kid`` header, and caches
-        the document for ``jwks_cache_seconds``.
+        the document for ``jwks_cache_seconds``. While the issuer is
+        unreachable the last document stays in use for up to an hour past
+        its TTL; with no document the guard answers 503. Use ``https``:
+        whoever controls this response controls who can log in.
     algorithms:
         Iterable of allowed algorithm names (``"HS256"``, ``"RS256"``,
         ``"ES384"``, …). The JWT's own ``alg`` header is **not**
@@ -116,7 +149,12 @@ def jwt_bearer(
     jwks_cache_seconds:
         How long to cache the JWKS document. Default 300 (5 minutes).
     realm:
-        Realm string surfaced in error responses.
+        Realm string surfaced in error responses and in the
+        ``WWW-Authenticate: Bearer`` challenge.
+    required_claims:
+        Claim names a token must carry, on top of the ones implied by
+        ``issuer`` / ``audience``. ``exp`` is only *checked when present*;
+        pass ``("exp",)`` to refuse tokens that never expire.
     """
     try:
         import jwt as _pyjwt  # noqa: F401
@@ -139,7 +177,7 @@ def jwt_bearer(
     cfg_secret = secret
     cfg_public_key = public_key
     cfg_jwks_url = jwks_url
-    cfg_algorithms = tuple(algorithms)
+    cfg_algorithms = (algorithms,) if isinstance(algorithms, str) else tuple(algorithms)
     cfg_issuer = issuer
     cfg_audience: tuple[str, ...] | None = (
         (audience,)
@@ -154,188 +192,154 @@ def jwt_bearer(
     cfg_scope_claim = scope_claim
     cfg_jwks_ttl = max(1, int(jwks_cache_seconds))
     cfg_realm = realm
+    cfg_required = (
+        (required_claims,)
+        if isinstance(required_claims, str)
+        else tuple(required_claims)
+    )
 
     # Validate algorithm vs key source — catches the silently-wrong combo.
+    if not cfg_algorithms:
+        raise ValueError("jwt_bearer requires at least one algorithm")
+    if any(a.lower() == "none" for a in cfg_algorithms):
+        raise ValueError("jwt_bearer does not accept unsigned tokens (alg 'none')")
+    if cfg_audience is not None and not cfg_audience:
+        raise ValueError("jwt_bearer audience= must not be empty")
+    _bearer_challenge(cfg_realm)  # reject an unusable realm at startup
+    if cfg_secret is not None and not cfg_secret:
+        # Anyone can sign with an empty key; usually an unset environment variable.
+        raise ValueError("jwt_bearer secret= must not be empty")
     if cfg_secret is not None and not all(a in _HMAC_ALGS for a in cfg_algorithms):
         raise ValueError(
             f"jwt_bearer with secret= only supports HMAC algorithms (HS256/HS384/HS512); "
             f"got {cfg_algorithms!r}"
         )
 
-    # JWKS cache state — closed-over by the can_activate function.
-    jwks_state: dict[str, Any] = {
-        "doc": None,
-        "fetched_at": 0.0,
-        "lock": asyncio.Lock(),
-    }
+    if cfg_jwks_url is not None:
+        try:
+            import httpx  # noqa: F401
+        except ImportError as exc:
+            raise ImportError(
+                "jwt_bearer with jwks_url= requires the 'httpx' package. "
+                "Install with: pip install lauren-guards[http]"
+            ) from exc
+    if cfg_public_key is not None:
+        _check_public_key(cfg_public_key, cfg_algorithms)
+    if cfg_jwks_url is not None and all(a in _HMAC_ALGS for a in cfg_algorithms):
+        warnings.warn(
+            "jwt_bearer(jwks_url=...) with only HMAC algorithms rejects every RSA/EC "
+            'token; pass e.g. algorithms=("RS256",)',
+            stacklevel=2,
+        )
 
-    async def _load_jwks_keys() -> dict[str, Any]:
-        """Fetch / cache the JWKS document. Returns dict[kid -> key]."""
-        now = time.monotonic()
-        if (
-            jwks_state["doc"] is not None
-            and (now - jwks_state["fetched_at"]) < cfg_jwks_ttl
-        ):
-            return jwks_state["doc"]
-        async with jwks_state["lock"]:
-            # Double-check after acquiring the lock.
-            now = time.monotonic()
-            if (
-                jwks_state["doc"] is not None
-                and (now - jwks_state["fetched_at"]) < cfg_jwks_ttl
-            ):
-                return jwks_state["doc"]
-            try:
-                import httpx  # noqa: F401
-            except ImportError as exc:
-                raise ImportError(
-                    "jwt_bearer with jwks_url= requires the 'httpx' package. "
-                    "Install with: pip install lauren-guards[http]"
-                ) from exc
-            assert cfg_jwks_url is not None  # JWKS path only
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(cfg_jwks_url)
-                resp.raise_for_status()
-                doc = resp.json()
-            from jwt import PyJWK
+    jwks = JwksCache(cfg_jwks_url, cfg_jwks_ttl) if cfg_jwks_url is not None else None
 
-            keys = {}
-            for entry in doc.get("keys", []):
-                kid = entry.get("kid")
-                if kid:
-                    keys[kid] = PyJWK(entry).key
-            jwks_state["doc"] = keys
-            jwks_state["fetched_at"] = now
-            return keys
-
-    async def _resolve_key(token_header: dict[str, Any]) -> Any:
-        """Pick the verification key for the given JWT header."""
-        if cfg_secret is not None:
-            return cfg_secret
-        if cfg_public_key is not None:
-            return cfg_public_key
-        # JWKS path.
+    async def _resolve_key(token_header: dict[str, Any]) -> tuple[Any, list[str]]:
+        """The verification key and the algorithms it may be used with."""
+        if jwks is None:
+            key = cfg_secret if cfg_secret is not None else cfg_public_key
+            return key, list(cfg_algorithms)
         kid = token_header.get("kid")
-        if kid is None:
-            raise UnauthorizedError(
-                "JWT header missing 'kid'; required for JWKS verification",
-                detail={"realm": cfg_realm},
-            )
-        keys = await _load_jwks_keys()
-        if kid not in keys:
-            # Force a single refresh in case of recent rotation.
-            jwks_state["doc"] = None
-            keys = await _load_jwks_keys()
-        if kid not in keys:
-            raise UnauthorizedError(
-                "no signing key matches the token's kid",
-                detail={"realm": cfg_realm, "kid": kid},
-            )
-        return keys[kid]
+        if not isinstance(kid, str):
+            raise _401("JWT header missing 'kid'; required for JWKS verification")
+        signing_key = await jwks.get(kid)
+        if signing_key is None:
+            raise _401("no signing key matches the token's kid", kid=kid)
+        usable = [a for a in cfg_algorithms if signing_key.allows(a)]
+        if not usable:
+            raise _401("signing key does not support an accepted algorithm", kid=kid)
+        return signing_key.key, usable
 
-    def _extract(claims: dict, source: Any) -> tuple[str, ...]:
+    def _401(
+        message: str, *, challenge_error: str | None = "invalid_token", **detail: Any
+    ) -> UnauthorizedError:
+        return UnauthorizedError(
+            message,
+            detail={"realm": cfg_realm, **detail},
+            challenge=_bearer_challenge(cfg_realm, challenge_error),
+        )
+
+    def _extract(claims: dict, source: Any, *, split: bool = False) -> tuple[str, ...]:
         """Pull a tuple of strings from claims using a string key OR callable."""
         if source is None:
             return ()
         try:
             value = source(claims) if callable(source) else claims.get(source)
-        except Exception:
+            return _as_strings(value, split=split)
+        except Exception as exc:
+            # Grants nothing, so the authorization guards still deny.
+            logger.warning("jwt_bearer claim extractor raised", exc_info=exc)
             return ()
-        if value is None:
-            return ()
-        if isinstance(value, str):
-            # OAuth 2.0 scope: space-separated.
-            return tuple(s for s in value.split() if s)
-        if isinstance(value, (list, tuple, set)):
-            return tuple(str(s) for s in value)
-        return ()
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         import jwt as _pyjwt
         from jwt.exceptions import (
             ExpiredSignatureError,
             InvalidAudienceError,
             InvalidIssuerError,
             InvalidSignatureError,
-            InvalidTokenError,
+            PyJWTError,
         )
 
         request = ctx.request
         header = request.headers.get("authorization", "")
         if not header:
-            raise UnauthorizedError("missing JWT", detail={"realm": cfg_realm})
+            raise _401("missing JWT", challenge_error=None)
         scheme, _, token = header.partition(" ")
-        if scheme.lower() != "bearer" or not token.strip():
-            raise UnauthorizedError(
-                "malformed Authorization header",
-                detail={"realm": cfg_realm},
-            )
         token = token.strip()
+        if scheme.lower() != "bearer" or not token:
+            raise _401("malformed Authorization header", challenge_error=None)
 
         # Get the unverified header so we can pick the key.
         try:
             jwt_header = _pyjwt.get_unverified_header(token)
-        except InvalidTokenError as exc:
-            raise UnauthorizedError(
-                "malformed JWT",
-                detail={"realm": cfg_realm, "error": str(exc)},
-            ) from exc
+        except (PyJWTError, ValueError) as exc:
+            raise _401("malformed JWT", error=str(exc)) from exc
+        # RFC 7515 section 4.1.11: a critical extension that is not understood
+        # makes the token invalid, and this guard understands none.
+        if "crit" in jwt_header:
+            raise _401("invalid token", error="unsupported critical header")
+
+        key, algorithms = await _resolve_key(jwt_header)
 
         try:
-            key = await _resolve_key(jwt_header)
-        except UnauthorizedError:
-            raise
-
-        # Verify.
-        decode_kwargs: dict[str, Any] = {
-            "algorithms": list(cfg_algorithms),
-            "leeway": cfg_leeway,
-        }
-        if cfg_issuer is not None:
-            decode_kwargs["issuer"] = cfg_issuer
-        if cfg_audience is not None:
-            # PyJWT supports either str or list[str] here.
-            decode_kwargs["audience"] = (
-                cfg_audience[0] if len(cfg_audience) == 1 else list(cfg_audience)
+            claims = _pyjwt.decode(
+                token,
+                key,
+                algorithms=algorithms,
+                leeway=cfg_leeway,
+                issuer=cfg_issuer,
+                audience=list(cfg_audience) if cfg_audience is not None else None,
+                options={"require": list(cfg_required)},
             )
-
-        try:
-            claims = _pyjwt.decode(token, key, **decode_kwargs)
         except ExpiredSignatureError as exc:
-            raise UnauthorizedError(
-                "token expired",
-                detail={"realm": cfg_realm, "error": "expired"},
-            ) from exc
+            raise _401("token expired", error="expired") from exc
         except InvalidSignatureError as exc:
-            raise UnauthorizedError(
-                "invalid token signature",
-                detail={"realm": cfg_realm, "error": "invalid_signature"},
-            ) from exc
+            raise _401("invalid token signature", error="invalid_signature") from exc
         except InvalidIssuerError as exc:
-            raise UnauthorizedError(
-                "invalid issuer",
-                detail={"realm": cfg_realm, "error": "invalid_issuer"},
-            ) from exc
+            raise _401("invalid issuer", error="invalid_issuer") from exc
         except InvalidAudienceError as exc:
-            raise UnauthorizedError(
-                "invalid audience",
-                detail={"realm": cfg_realm, "error": "invalid_audience"},
-            ) from exc
-        except InvalidTokenError as exc:
-            raise UnauthorizedError(
-                "invalid token",
-                detail={"realm": cfg_realm, "error": str(exc)},
-            ) from exc
+            raise _401("invalid audience", error="invalid_audience") from exc
+        except (PyJWTError, TypeError, ValueError) as exc:
+            # PyJWTError covers key/algorithm mismatches, which PyJWT does not
+            # class as InvalidTokenError; they must deny, not answer 500.
+            raise _401("invalid token", error=str(exc)) from exc
+
+        # PyJWT accepts *any* of the audiences; this guard documents *all*.
+        if cfg_audience is not None:
+            granted = claims.get("aud")
+            granted = [granted] if isinstance(granted, str) else granted
+            if not set(cfg_audience) <= set(granted or ()):
+                raise _401("invalid audience", error="invalid_audience")
 
         sub = claims.get(cfg_sub_claim)
-        if sub is None:
-            raise UnauthorizedError(
-                f"token missing required '{cfg_sub_claim}' claim",
-                detail={"realm": cfg_realm},
-            )
+        if sub is None or sub == "":
+            raise _401(f"token missing required '{cfg_sub_claim}' claim")
 
         roles = _extract(claims, cfg_role_claim)
-        scopes = _extract(claims, cfg_scope_claim)
+        scopes = _extract(claims, cfg_scope_claim, split=True)
 
         user = AuthUser(
             id=str(sub),

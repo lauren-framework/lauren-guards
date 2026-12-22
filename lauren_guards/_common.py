@@ -21,12 +21,22 @@ half-baked utility module.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import inspect
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, TypeVar
+from typing import Any
+from urllib.parse import parse_qsl
 
+from lauren.decorators import SET_METADATA, USE_GUARDS
 
-T = TypeVar("T")
+logger = logging.getLogger("lauren_guards")
+
+# Standardised metadata key set by ``@public`` and honoured by the
+# authentication and authorization guards.
+IS_PUBLIC_KEY: str = "lauren-guards.authentication.is_public"
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +87,12 @@ class AuthUser:
     claims: dict[str, Any] = field(default_factory=dict)
     credential_type: str = "unknown"
 
+    def __post_init__(self) -> None:
+        # ``"admin" in "nonadmin"`` is a *substring* test, so a role or scope
+        # attribute that is a bare string would let one role satisfy another.
+        self.roles = _as_strings(self.roles)
+        self.scopes = _as_strings(self.scopes, split=True)
+
     def has_role(self, role: str) -> bool:
         return role in self.roles
 
@@ -100,8 +116,13 @@ class AuthUser:
 
 def _resolve_verifier(
     fn: Callable[..., Any],
+    *,
+    offload: bool = False,
 ) -> Callable[..., Awaitable[Any]]:
     """Return an async wrapper around ``fn``.
+
+    With ``offload=True`` a plain ``def`` runs in a worker thread, so a
+    deliberately slow password hash does not stall the event loop.
 
     ``fn`` may be either ``async def`` or a plain ``def``; the returned
     callable is always awaitable. We do the inspection once at
@@ -111,14 +132,103 @@ def _resolve_verifier(
     if inspect.iscoroutinefunction(fn):
         return fn  # type: ignore[return-value]
 
+    @functools.wraps(fn, updated=())
     async def _async(*args: Any, **kwargs: Any) -> Any:
-        return fn(*args, **kwargs)
+        if offload:
+            result = await asyncio.to_thread(fn, *args, **kwargs)
+        else:
+            result = fn(*args, **kwargs)
+        # A lambda, a partial or an object with ``async __call__`` is not a
+        # coroutine function, yet still hands back an awaitable.
+        if inspect.isawaitable(result):
+            return await result
+        return result
 
-    # Mirror the original's metadata so debuggers / log lines stay useful.
-    _async.__wrapped__ = fn  # type: ignore[attr-defined]
-    _async.__name__ = getattr(fn, "__name__", "anonymous_verifier")
-    _async.__qualname__ = getattr(fn, "__qualname__", _async.__name__)
     return _async
+
+
+def _as_strings(value: Any, *, split: bool = False) -> tuple[str, ...]:
+    """Normalise a role / scope value to a tuple of strings.
+
+    A bare string is one role, or (``split=True``) a space-separated scope
+    list as in OAuth 2.0. Mappings and non-iterables grant nothing.
+    """
+    if isinstance(value, str):
+        return tuple(value.split()) if split else ((value,) if value else ())
+    if isinstance(value, Mapping) or not isinstance(value, Iterable):
+        return ()
+    return tuple(str(item) for item in value)
+
+
+# ---------------------------------------------------------------------------
+# Public routes
+# ---------------------------------------------------------------------------
+
+
+def _is_public(guard: object, ctx: Any) -> bool:
+    """Whether ``@public`` lifts ``guard`` from the route behind ``ctx``.
+
+    ``@public`` lifts guards *inherited* from a wider level: on a handler it
+    lifts module-, global- and controller-level guards, on a controller only
+    module- and global-level ones. A guard attached at the same level as the
+    marker (or closer to the handler) was asked for explicitly and still runs,
+    so contradictory markers deny instead of silently opening the route.
+    """
+    if not ctx.get_metadata(IS_PUBLIC_KEY, False):
+        return False
+    guard_cls = type(guard)
+    handler = ctx.handler_func
+    if guard_cls in (getattr(handler, USE_GUARDS, None) or ()):
+        return False
+    if (getattr(handler, SET_METADATA, None) or {}).get(IS_PUBLIC_KEY):
+        return True
+    owner = getattr(ctx.handler_class, "__dict__", {})
+    return guard_cls not in owner.get(USE_GUARDS, ())
+
+
+# ---------------------------------------------------------------------------
+# Request access that works for HTTP requests and WebSocket upgrades
+# ---------------------------------------------------------------------------
+
+
+def _cookies(request: Any) -> Mapping[str, str]:
+    """The request's cookies; WebSocket upgrade requests only carry headers."""
+    cookies = getattr(request, "cookies", None)
+    if cookies is not None:
+        return cookies
+    out: dict[str, str] = {}
+    for pair in request.headers.get("cookie", "").split(";"):
+        name, sep, value = pair.partition("=")
+        if sep:
+            out[name.strip()] = value.strip()
+    return out
+
+
+def _query_value(request: Any, name: str) -> str | None:
+    """First value of query parameter ``name`` on either transport."""
+    params = getattr(request, "query_params", None)
+    if params is None:
+        pairs = parse_qsl(request.query_string, keep_blank_values=True)
+        return next((v for k, v in pairs if k == name), None)
+    value = params.get(name)
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
+def _quote_param(value: str) -> str:
+    """``value`` as an RFC 9110 quoted-string for a ``WWW-Authenticate`` header."""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError(f"realm must not contain control characters; got {value!r}")
+    safe = value.encode("latin-1", "replace").decode("latin-1")
+    escaped = safe.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _bearer_challenge(realm: str, error: str | None = None) -> str:
+    """RFC 6750 challenge; ``error`` is omitted when no token was presented."""
+    challenge = f"Bearer realm={_quote_param(realm)}"
+    return f'{challenge}, error="{error}"' if error else challenge
 
 
 # ---------------------------------------------------------------------------

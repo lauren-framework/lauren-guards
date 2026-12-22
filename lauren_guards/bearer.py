@@ -15,23 +15,28 @@ when you have a custom token format. If you have JWTs, reach for
 if you have OAuth 2.0 access tokens, reach for
 :func:`oauth2_introspection`.
 
-Failures emit ``UnauthorizedError`` (401). Pair with
-:func:`basic_auth_challenge_handler` (or your own equivalent) if you
-want to attach ``WWW-Authenticate: Bearer …`` headers to the response.
-
+Failures emit ``UnauthorizedError`` (401) carrying a
+``WWW-Authenticate: Bearer realm="…"`` challenge.
 """
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _resolve_verifier, _set_user
+from ._common import (
+    AuthUser,
+    _bearer_challenge,
+    _is_public,
+    _resolve_verifier,
+    _set_user,
+    logger,
+)
 
-
-BearerVerifier = Callable[[str], Awaitable["AuthUser | None"] | "AuthUser | None"]
+BearerVerifier = Callable[[str], Awaitable[AuthUser | None] | AuthUser | None]
 
 
 def bearer_token(
@@ -49,7 +54,7 @@ def bearer_token(
         :class:`AuthUser` on a valid token, ``None`` otherwise. May be
         sync or async.
     realm:
-        Realm string used by an upstream challenge handler.
+        Realm advertised in the ``WWW-Authenticate: Bearer`` challenge.
     error_description:
         When ``True``, include a short reason string in the
         ``UnauthorizedError`` detail dict (``"missing_token"``,
@@ -62,15 +67,23 @@ def bearer_token(
     cfg_verify = _resolve_verifier(verify)
     cfg_realm = realm
     cfg_describe = bool(error_description)
+    _bearer_challenge(cfg_realm)  # reject an unusable realm at startup
 
     def _401(reason: str, **extra: Any) -> UnauthorizedError:
         detail: dict[str, Any] = {"realm": cfg_realm}
         if cfg_describe:
             detail["error"] = reason
             detail.update(extra)
-        return UnauthorizedError("authentication required", detail=detail)
+        error = "invalid_token" if cfg_describe and reason != "missing_token" else None
+        return UnauthorizedError(
+            "authentication required",
+            detail=detail,
+            challenge=_bearer_challenge(cfg_realm, error),
+        )
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         request = ctx.request
 
         header = request.headers.get("authorization", "")
@@ -89,6 +102,7 @@ def bearer_token(
         except UnauthorizedError:
             raise
         except Exception as exc:
+            logger.warning("bearer_token verifier raised; answering 401", exc_info=exc)
             raise _401("verifier_error", verifier_error=type(exc).__name__) from exc
 
         if user is None:

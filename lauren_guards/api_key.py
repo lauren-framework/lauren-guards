@@ -19,15 +19,23 @@ choose that location if you have explicit audit/log scrubbing.
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Iterable, Literal
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any, Literal
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import UnauthorizedError
 
-from ._common import AuthUser, _resolve_verifier, _set_user
+from ._common import (
+    AuthUser,
+    _cookies,
+    _is_public,
+    _query_value,
+    _resolve_verifier,
+    _set_user,
+    logger,
+)
 
-
-KeyVerifier = Callable[[str], Awaitable["AuthUser | None"] | "AuthUser | None"]
+KeyVerifier = Callable[[str], Awaitable[AuthUser | None] | AuthUser | None]
 KeyLocation = Literal["header", "query", "cookie"]
 
 
@@ -94,20 +102,17 @@ def api_key(
         for loc in cfg_locations:
             if loc == "header":
                 value = request.headers.get(cfg_header)
-                if value:
-                    return value.strip()
             elif loc == "query":
-                qp = request.query_params.get(cfg_query)
-                if qp:
-                    # query_params returns a list of values; take the first.
-                    return qp[0] if isinstance(qp, list) else qp
-            elif loc == "cookie":
-                value = request.cookies.get(cfg_cookie)
-                if value:
-                    return value
+                value = _query_value(request, cfg_query)
+            else:
+                value = _cookies(request).get(cfg_cookie)
+            if value and value.strip():
+                return value.strip()
         return None
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         request = ctx.request
         key = _read_key(request)
         if not key:
@@ -121,6 +126,7 @@ def api_key(
         except UnauthorizedError:
             raise
         except Exception as exc:
+            logger.warning("api_key verifier raised; answering 401", exc_info=exc)
             raise UnauthorizedError(
                 "API key verification failed",
                 detail={"verifier_error": type(exc).__name__},

@@ -35,8 +35,7 @@ from __future__ import annotations
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import ForbiddenError, UnauthorizedError
 
-from ._common import _get_user
-
+from ._common import _get_user, _is_public
 
 # ---------------------------------------------------------------------------
 # require_authenticated
@@ -54,6 +53,8 @@ def require_authenticated() -> type:
     """
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         if _get_user(ctx.request) is None:
             raise UnauthorizedError(
                 "authentication required",
@@ -121,6 +122,8 @@ def require_roles(
     cfg_require_all = bool(require_all)
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         user = _get_user(ctx.request)
         if user is None:
             raise UnauthorizedError(
@@ -201,6 +204,8 @@ def require_scopes(
     cfg_require_all = bool(require_all)
 
     async def can_activate(self, ctx: ExecutionContext) -> bool:
+        if _is_public(self, ctx):
+            return True
         user = _get_user(ctx.request)
         if user is None:
             raise UnauthorizedError(

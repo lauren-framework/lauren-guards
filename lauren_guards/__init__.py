@@ -34,14 +34,22 @@ that satisfies Lauren's :class:`~lauren.GuardProtocol` (defines
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _version
+from typing import TypeVar
 
+from lauren import openapi_security, use_guards
+from lauren import set_metadata as _set_metadata
+
+from ._common import IS_PUBLIC_KEY, AuthUser, get_user, set_user
 from .api_key import api_key
 from .authz import require_authenticated, require_roles, require_scopes
 from .basic import basic_auth, basic_auth_challenge_handler
 from .bearer import bearer_token
 from .csrf import csrf
 from .ip import ip_allowlist
+from .jwt import jwt_bearer
+from .oauth2 import oauth2_introspection
 from .passwords import (
     Argon2Hasher,
     BcryptHasher,
@@ -56,69 +64,36 @@ from .sessions import (
     sign_cookie,
     verify_cookie,
 )
-from ._common import AuthUser, get_user, set_user
 
-# Optional-import guards: jwt_bearer and oauth2_introspection require
-# extras. We re-export them through a small loader so plain
-# ``import lauren_guards`` doesn't fail when the extras are absent —
-# the ImportError is deferred to the call site of the factory.
-
-try:
-    from .jwt import jwt_bearer
-except ImportError:  # pragma: no cover - exercised when extra is absent
-
-    def jwt_bearer(*args, **kwargs):  # type: ignore[misc]
-        raise ImportError(
-            "jwt_bearer requires the 'pyjwt' (and optionally 'cryptography') "
-            "package. Install with: pip install lauren-guards[jwt]"
-        )
-
-
-try:
-    from .oauth2 import oauth2_introspection
-except ImportError:  # pragma: no cover
-
-    def oauth2_introspection(*args, **kwargs):  # type: ignore[misc]
-        raise ImportError(
-            "oauth2_introspection requires the 'httpx' package. "
-            "Install with: pip install lauren-guards[http]"
-        )
-
-
-from lauren import set_metadata as _set_metadata
-from lauren import use_guards, openapi_security
-
-# Standardised metadata key that every guard can check to skip
-# authentication/authorisation on public routes. Use the ``@public``
-# decorator to mark a handler or controller as public; guards check
-# ``ctx.get_metadata(IS_PUBLIC_KEY, False)`` to honour it.
-IS_PUBLIC_KEY: str = "lauren-guards.authentication.is_public"
+_T = TypeVar("_T")
 
 
 @openapi_security({})
 class NullGuard:
     """A guard that does nothing and always allows access. Useful as a default or placeholder."""
 
-    async def can_activate(self, _ctx):
+    async def can_activate(self, _ctx: object) -> bool:
         return True
 
 
-def public(f: Callable):
-    """Decorator to mark a handler or controller as public (no auth required).
+def public(f: _T) -> _T:
+    """Mark a handler or controller as public (no authentication required).
 
-    This sets the ``IS_PUBLIC_KEY`` metadata key to ``True`` on the target
-    function or class. Guards can check for this key to skip authentication/authorization on public routes.
+    Lifts this package's authentication and authorization guards inherited
+    from a wider level: controller, module or global guards for a handler;
+    module or global guards for a controller. Guards attached at the same
+    level as ``@public`` still run, and so do :func:`csrf` and
+    :func:`ip_allowlist`, which do not depend on who the caller is. Custom
+    guards opt in by checking ``ctx.get_metadata(IS_PUBLIC_KEY, False)``.
     """
     f = _set_metadata(IS_PUBLIC_KEY, True)(f)
     return use_guards(NullGuard)(f)
 
 
 try:
-    from importlib.metadata import version as _version
-
     __version__ = _version("lauren-guards")
-except Exception:
-    __version__ = "0.1.0"
+except PackageNotFoundError:  # pragma: no cover - running from a bare checkout
+    __version__ = "0.0.0+unknown"
 
 __all__ = [
     # Core principal record

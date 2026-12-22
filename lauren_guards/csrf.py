@@ -25,6 +25,16 @@ The guard is **method-aware** by default: ``GET``, ``HEAD``,
 (no state changes). State-changing methods (``POST``, ``PUT``,
 ``PATCH``, ``DELETE``) are checked.
 
+Limits worth knowing:
+
+* A sibling subdomain can *write* cookies for the parent domain, and with
+  them a matching cookie/header pair. Name the cookie with the ``__Host-``
+  prefix (``cookie_name="__Host-csrf"``, ``Secure``, ``Path=/``, no
+  ``Domain``) so browsers refuse such cookies.
+* A WebSocket upgrade is a ``GET`` and browsers cannot add headers to it, so
+  this guard does not protect gateways. Check ``Origin`` there.
+* ``@public`` does not lift this guard: a public route can still change state.
+
 Use this as a controller-level guard on any endpoint that authenticates
 via cookies and accepts user-driven state changes::
 
@@ -38,10 +48,12 @@ via cookies and accepts user-driven state changes::
 from __future__ import annotations
 
 import hmac
-from typing import Iterable
+from collections.abc import Iterable
 
 from lauren import ExecutionContext, Scope, injectable
 from lauren.exceptions import ForbiddenError
+
+from ._common import _cookies
 
 
 def csrf(
@@ -73,7 +85,7 @@ def csrf(
         if request.method.upper() in cfg_safe:
             return True
 
-        cookie_value = request.cookies.get(cfg_cookie)
+        cookie_value = _cookies(request).get(cfg_cookie)
         header_value = request.headers.get(cfg_header)
         if not cookie_value or not header_value:
             raise ForbiddenError(
@@ -85,7 +97,10 @@ def csrf(
                     "had_header": bool(header_value),
                 },
             )
-        if not hmac.compare_digest(cookie_value, header_value):
+        if not hmac.compare_digest(
+            cookie_value.encode("utf-8", "surrogatepass"),
+            header_value.encode("utf-8", "surrogatepass"),
+        ):
             raise ForbiddenError(
                 "CSRF token mismatch",
                 detail={"cookie": cfg_cookie, "header": cfg_header},
