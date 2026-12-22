@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+**Before upgrading:** search your code for `@public`. It had no effect before; those routes now become
+reachable without credentials.
+
 An audit of the whole package. Several of the fixes below close ways around a guard; upgrade if
 you use `ip_allowlist` with `trusted_proxies`, `oauth2_introspection`, or string-valued roles.
 
@@ -116,6 +121,7 @@ you use `ip_allowlist` with `trusted_proxies`, `oauth2_introspection`, or string
 - `IS_PUBLIC_KEY` constant and `@public` decorator — opt-out metadata key for routes that bypass all guards.
 - All guard factories return `@injectable(scope=Scope.SINGLETON)` classes so the DI container manages their lifecycle.
 
-[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lauren-framework/lauren-guards/releases/tag/v0.1.0
