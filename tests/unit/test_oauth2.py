@@ -13,12 +13,10 @@ from typing import Any
 
 import httpx
 import pytest
-
 from lauren.exceptions import UnauthorizedError
 
 from lauren_guards import oauth2_introspection
 from tests.conftest import build_request, make_ctx
-
 
 # ---------------------------------------------------------------------------
 # Mock transport plumbing
@@ -186,11 +184,13 @@ class TestOauth2Failures:
         guard = Guard()
         req = build_request(headers={"authorization": "Bearer t"})
 
-        with patched_httpx(
-            monkeypatch, lambda r: httpx.Response(500, json={"error": "boom"})
+        with (
+            patched_httpx(
+                monkeypatch, lambda r: httpx.Response(500, json={"error": "boom"})
+            ),
+            pytest.raises(UnauthorizedError),
         ):
-            with pytest.raises(UnauthorizedError):
-                await guard.can_activate(make_ctx(req))
+            await guard.can_activate(make_ctx(req))
 
     async def test_non_object_response_rejected(self, monkeypatch):
         Guard = oauth2_introspection(
@@ -201,11 +201,13 @@ class TestOauth2Failures:
         guard = Guard()
         req = build_request(headers={"authorization": "Bearer t"})
 
-        with patched_httpx(
-            monkeypatch, lambda r: httpx.Response(200, json=["not", "an", "object"])
+        with (
+            patched_httpx(
+                monkeypatch, lambda r: httpx.Response(200, json=["not", "an", "object"])
+            ),
+            pytest.raises(UnauthorizedError),
         ):
-            with pytest.raises(UnauthorizedError):
-                await guard.can_activate(make_ctx(req))
+            await guard.can_activate(make_ctx(req))
 
     async def test_missing_sub_claim(self, monkeypatch):
         Guard = oauth2_introspection(
@@ -233,14 +235,16 @@ class TestOauth2Failures:
         guard = Guard()
         req = build_request(headers={"authorization": "Bearer t"})
 
-        with patched_httpx(
-            monkeypatch,
-            lambda r: _ok(
-                {"active": True, "sub": "u", "iss": "https://wrong.example.com"}
+        with (
+            patched_httpx(
+                monkeypatch,
+                lambda r: _ok(
+                    {"active": True, "sub": "u", "iss": "https://wrong.example.com"}
+                ),
             ),
+            pytest.raises(UnauthorizedError),
         ):
-            with pytest.raises(UnauthorizedError):
-                await guard.can_activate(make_ctx(req))
+            await guard.can_activate(make_ctx(req))
 
     async def test_audience_mismatch_rejected(self, monkeypatch):
         Guard = oauth2_introspection(
@@ -252,12 +256,14 @@ class TestOauth2Failures:
         guard = Guard()
         req = build_request(headers={"authorization": "Bearer t"})
 
-        with patched_httpx(
-            monkeypatch,
-            lambda r: _ok({"active": True, "sub": "u", "aud": "api://other"}),
+        with (
+            patched_httpx(
+                monkeypatch,
+                lambda r: _ok({"active": True, "sub": "u", "aud": "api://other"}),
+            ),
+            pytest.raises(UnauthorizedError),
         ):
-            with pytest.raises(UnauthorizedError):
-                await guard.can_activate(make_ctx(req))
+            await guard.can_activate(make_ctx(req))
 
     async def test_audience_match_in_list(self, monkeypatch):
         Guard = oauth2_introspection(

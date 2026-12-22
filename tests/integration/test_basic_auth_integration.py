@@ -15,7 +15,6 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren.testing import TestClient
 
@@ -27,7 +26,7 @@ def _b64(user: str, pw: str) -> str:
 
 
 @pytest.fixture
-async def app():
+def app():
     def verify(u: str, p: str) -> AuthUser | None:
         if u == "alice" and p == "wonder":
             return AuthUser(id=u, credential_type="basic")
@@ -53,7 +52,7 @@ async def app():
 
 
 class TestBasicAuthIntegration:
-    async def test_no_credentials_returns_401_with_challenge(self, app):
+    def test_no_credentials_returns_401_with_challenge(self, app):
         client = TestClient(app)
         resp = client.get("/admin/me")
         assert resp.status_code == 401
@@ -61,7 +60,7 @@ class TestBasicAuthIntegration:
         assert challenge.startswith("Basic ")
         assert 'realm="Admin"' in challenge
 
-    async def test_wrong_credentials_returns_401(self, app):
+    def test_wrong_credentials_returns_401(self, app):
         client = TestClient(app)
         resp = client.get(
             "/admin/me",
@@ -69,7 +68,7 @@ class TestBasicAuthIntegration:
         )
         assert resp.status_code == 401
 
-    async def test_correct_credentials_passes(self, app):
+    def test_correct_credentials_passes(self, app):
         client = TestClient(app)
         resp = client.get(
             "/admin/me",

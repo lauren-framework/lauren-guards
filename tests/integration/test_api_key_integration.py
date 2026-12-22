@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from lauren import LaurenFactory, controller, get, module, use_guards
 from lauren.testing import TestClient
 
@@ -11,7 +10,7 @@ from lauren_guards import AuthUser, api_key
 
 
 @pytest.fixture
-async def app():
+def app():
     async def verify(key: str) -> AuthUser | None:
         if key == "secret-key":
             return AuthUser(id="service-a", credential_type="api_key")
@@ -34,15 +33,15 @@ async def app():
 
 
 class TestApiKeyIntegration:
-    async def test_no_key_returns_401(self, app):
+    def test_no_key_returns_401(self, app):
         resp = TestClient(app).get("/svc/ping")
         assert resp.status_code == 401
 
-    async def test_wrong_key_returns_401(self, app):
+    def test_wrong_key_returns_401(self, app):
         resp = TestClient(app).get("/svc/ping", headers={"X-API-Key": "wrong"})
         assert resp.status_code == 401
 
-    async def test_correct_key_passes(self, app):
+    def test_correct_key_passes(self, app):
         resp = TestClient(app).get("/svc/ping", headers={"X-API-Key": "secret-key"})
         assert resp.status_code == 200
         assert resp.json() == {"pong": True}
