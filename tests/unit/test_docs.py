@@ -9,6 +9,7 @@ real one instead of being executed.
 from __future__ import annotations
 
 import ast
+import asyncio
 import dataclasses
 import inspect
 import pathlib
@@ -105,10 +106,10 @@ async def test_python_blocks(path, monkeypatch):
         result = eval(compiled, namespace)
         if inspect.iscoroutine(result):
             await result
-    # Examples of tests are run as tests.
+    # Examples of tests are run as tests, away from this test's event loop.
     for name, value in namespace.items():
         if name.startswith("test_"):
-            value()
+            await asyncio.to_thread(value)
 
 
 @pytest.mark.parametrize(
