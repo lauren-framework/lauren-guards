@@ -24,6 +24,7 @@ from lauren_guards import (
     csrf,
     get_user,
     ip_allowlist,
+    origin_allowlist,
     public,
     require_authenticated,
     require_roles,
@@ -192,6 +193,13 @@ class TestWebSocket:
         context = WsConnectionContext(request=request, connection=None)
         assert await guard.can_activate(context)
         assert request.state.user.id == "s"
+
+    def test_origin_allowlist(self):
+        client = _gateway_client(origin_allowlist(allow=["https://app.example.com"]))
+        assert _connect(client, origin="https://app.example.com") is None
+        for headers in ({"origin": "https://evil.example"}, {}):
+            with pytest.raises(Exception, match=r"1008|closed|reject|denied"):
+                _connect(client, **headers)
 
     def test_ip_allowlist(self):
         assert _connect(_gateway_client(ip_allowlist(allow=["127.0.0.1"]))) is None

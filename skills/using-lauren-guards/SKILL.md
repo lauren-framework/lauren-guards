@@ -1,6 +1,6 @@
 ---
 name: using-lauren-guards
-description: "Protect a Lauren web application with lauren-guards: Bearer, Basic, API key, JWT/JWKS, OAuth 2.0 introspection, session cookies, roles, scopes, CSRF and IP allowlists. Use when asked to add login, authentication, authorization, permissions, public routes or CSRF protection to a Lauren controller or WebSocket gateway, or when a guarded route answers 401, 403 or 503 unexpectedly."
+description: "Protect a Lauren web application with lauren-guards: Bearer, Basic, API key, JWT/JWKS, OAuth 2.0 introspection, session cookies, roles, scopes, CSRF, IP and Origin allowlists. Use when asked to add login, authentication, authorization, permissions, public routes or CSRF protection to a Lauren controller or WebSocket gateway, or when a guarded route answers 401, 403 or 503 unexpectedly."
 ---
 
 # Using lauren-guards
@@ -64,16 +64,18 @@ def test_admin() -> None:
   dummy value for unknown users. A `def` verifier of `basic_auth` runs in a thread already.
 - Create a new session at login and delete the old one. Pass `ttl_seconds=`.
 - Set `trusted_proxies=` only to your own proxies; leave it empty with Lauren's `ProxyConfig`.
-- `@public` does not lift a guard on the same handler, `csrf` or `ip_allowlist`.
-- `csrf()` does not protect WebSocket gateways. Check `Origin` there.
+- `@public` does not lift a guard on the same handler, `csrf`, `ip_allowlist` or `origin_allowlist`.
+- `csrf()` does not protect WebSocket gateways. Put `origin_allowlist(allow=[...])` on every gateway
+  that uses `session_cookie`.
+- Rotate a session secret with `secret=[new, old]`; replacing it logs everybody out.
 
 ## Reading failures
 
 | Response | Meaning |
 |---|---|
 | 401 | Missing or rejected credential. A `verify` that raised is logged on the `lauren_guards` logger. |
-| 403 | Authenticated but lacking a role or scope, a CSRF mismatch, or an address outside the allowlist. |
-| 503 from `jwt_bearer` | The JWKS endpoint cannot be reached and no cached keys remain. |
+| 403 | Authenticated but lacking a role or scope, a CSRF mismatch, or an address or `Origin` outside the allowlist. |
+| 503 | The credential could not be judged: JWKS endpoint (no cached keys left), introspection server or session store unavailable. |
 | `ValueError` at startup | Empty secret, unusable key, or an HMAC algorithm with `public_key=`. |
 
 Full reference: [`llms-full.txt`](https://raw.githubusercontent.com/lauren-framework/lauren-guards/main/llms-full.txt)

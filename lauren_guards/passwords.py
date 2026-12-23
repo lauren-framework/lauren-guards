@@ -121,6 +121,20 @@ class BcryptHasher:
             # still compare-against-dummy to avoid timing leaks.
             return False
 
+    def needs_rehash(self, hashed: str) -> bool:
+        """Whether ``hashed`` was made with other settings than this hasher's.
+
+        Check it after a successful :meth:`verify`, the only moment the
+        password is known, and store a new :meth:`hash` when it is true. A
+        hash of another algorithm needs one too.
+        """
+        parts = hashed.split("$")
+        return (
+            len(parts) != 4
+            or parts[1] not in ("2a", "2b", "2y")
+            or parts[2] != f"{self._rounds:02d}"
+        )
+
 
 # ---------------------------------------------------------------------------
 # argon2
@@ -175,13 +189,27 @@ class Argon2Hasher:
 
     def verify(self, password: str, hashed: str) -> bool:
         try:
-            from argon2.exceptions import InvalidHashError, VerifyMismatchError
+            from argon2.exceptions import InvalidHashError, VerificationError
         except ImportError:  # pragma: no cover
             return False
         try:
             return self._hasher.verify(hashed, password)
-        except (VerifyMismatchError, InvalidHashError, ValueError):
+        except (VerificationError, InvalidHashError, ValueError):
+            # VerificationError also covers a hash that starts like an argon2
+            # one but cannot be decoded.
             return False
+
+    def needs_rehash(self, hashed: str) -> bool:
+        """Whether ``hashed`` was made with other settings than this hasher's.
+
+        See :meth:`BcryptHasher.needs_rehash`.
+        """
+        from argon2.exceptions import InvalidHashError
+
+        try:
+            return self._hasher.check_needs_rehash(hashed)
+        except (InvalidHashError, ValueError):
+            return True
 
 
 # ---------------------------------------------------------------------------

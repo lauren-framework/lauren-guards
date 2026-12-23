@@ -29,7 +29,7 @@ uv run nox -s tests_target -- tests/unit/test_jwt.py     # the files you name
 | `tests_target` | the test files named after `--` | local |
 | `format` | apply formatting and safe lint fixes | local |
 | `docs_serve` | live-reload documentation | local |
-| `tests` | full suite with the coverage floor, Python 3.11 to 3.14 | CI only |
+| `tests` | full suite with the coverage floor, Python 3.11 to 3.15 | CI only |
 | `tests_floor` | full suite on the lowest allowed dependency versions | CI only |
 
 ## Changes

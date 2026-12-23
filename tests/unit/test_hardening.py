@@ -22,6 +22,7 @@ from lauren.exceptions import (
 from lauren.types import ClientInfo, Headers, Request, ServerInfo
 
 from lauren_guards import (
+    Argon2Hasher,
     AuthUser,
     BcryptHasher,
     InMemorySessionStore,
@@ -601,3 +602,114 @@ class TestBcryptLimit:
     def test_verify_accepts_hashes_of_truncated_passwords(self):
         hasher = BcryptHasher(rounds=4)
         assert hasher.verify("x" * 100, hasher.hash("x" * 72))
+
+
+# ---------------------------------------------------------------------------
+# Outages are not bad credentials
+# ---------------------------------------------------------------------------
+
+
+def _refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused", request=request)
+
+
+class TestOutages:
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            _refuse,
+            lambda r: httpx.Response(401),
+            lambda r: httpx.Response(200, text="<html>"),
+        ],
+        ids=["unreachable", "our-credentials-refused", "not-json"],
+    )
+    async def test_introspection_without_a_verdict_is_503(self, monkeypatch, answer):
+        guard = _introspection()
+        with patched_httpx(monkeypatch, answer), pytest.raises(ServiceUnavailableError):
+            await _run(guard, _bearer("t"))
+
+    async def test_outage_is_not_cached_as_a_rejection(self, monkeypatch):
+        guard = _introspection()
+        with (
+            patched_httpx(monkeypatch, _refuse),
+            pytest.raises(ServiceUnavailableError),
+        ):
+            await _run(guard, _bearer("t"))
+        body = {"active": True, "sub": "u"}
+        with patched_httpx(monkeypatch, lambda r: httpx.Response(200, json=body)):
+            assert await _run(guard, _bearer("t"))
+
+    async def test_token_that_cannot_be_sent_is_401(self, monkeypatch):
+        with (
+            patched_httpx(monkeypatch, lambda r: httpx.Response(500)),
+            pytest.raises(UnauthorizedError),
+        ):
+            await _run(_introspection(), _bearer("\ud800"))
+
+    async def test_failing_session_store_is_503(self):
+        class Store(InMemorySessionStore):
+            async def get(self, session_id: str) -> Session | None:
+                raise ConnectionError("redis is down")
+
+        request = build_request(
+            cookies={"lauren_session": sign_cookie("id", secret=SECRET)}
+        )
+        with pytest.raises(ServiceUnavailableError):
+            await _run(session_cookie(store=Store(), secret=SECRET), request)
+
+    async def test_http_error_of_the_session_store_passes_through(self):
+        class Store(InMemorySessionStore):
+            async def get(self, session_id: str) -> Session | None:
+                raise ForbiddenError("suspended")
+
+        request = build_request(
+            cookies={"lauren_session": sign_cookie("id", secret=SECRET)}
+        )
+        with pytest.raises(ForbiddenError):
+            await _run(session_cookie(store=Store(), secret=SECRET), request)
+
+
+# ---------------------------------------------------------------------------
+# Rotation of secrets and password settings
+# ---------------------------------------------------------------------------
+
+
+class TestRotation:
+    def test_first_secret_signs_and_all_verify(self):
+        old = sign_cookie("id", secret="old")
+        assert verify_cookie(old, secret=["new", b"old"]) == "id"
+        assert verify_cookie(old, secret=["new"]) is None
+        assert sign_cookie("id", secret=["new", "old"]) == sign_cookie(
+            "id", secret="new"
+        )
+
+    async def test_guard_accepts_a_cookie_signed_with_the_retired_secret(self):
+        store = InMemorySessionStore()
+        cookie = sign_cookie((await store.create(user_id="u")).id, secret="old")
+        request = build_request(cookies={"lauren_session": cookie})
+        assert await _run(session_cookie(store=store, secret=["new", "old"]), request)
+        with pytest.raises(UnauthorizedError):
+            await _run(session_cookie(store=store, secret=["new"]), request)
+
+    @pytest.mark.parametrize("secret", [[], ["good", ""], ["", "good"]])
+    def test_an_empty_secret_in_the_list_is_refused(self, secret):
+        with pytest.raises(ValueError, match="must not be empty"):
+            session_cookie(store=InMemorySessionStore(), secret=secret)
+
+    def test_bcrypt_needs_rehash(self):
+        stored = BcryptHasher(rounds=4).hash("pw")
+        assert not BcryptHasher(rounds=4).needs_rehash(stored)
+        assert BcryptHasher(rounds=5).needs_rehash(stored)
+        assert BcryptHasher(rounds=4).needs_rehash("$argon2id$v=19$m=8,t=1,p=1$a$b")
+        assert BcryptHasher(rounds=4).needs_rehash("garbage")
+
+    def test_argon2_needs_rehash(self):
+        weak = Argon2Hasher(time_cost=1, memory_cost=8)
+        stored = weak.hash("pw")
+        assert not weak.needs_rehash(stored)
+        assert Argon2Hasher().needs_rehash(stored)
+        assert weak.needs_rehash("$2b$04$garbage")
+
+    def test_argon2_verify_returns_false_for_an_undecodable_hash(self):
+        hasher = Argon2Hasher(time_cost=1, memory_cost=8)
+        assert not hasher.verify("pw", "$argon2id$v=19$m=8,t=1,p=1$!!$!!")

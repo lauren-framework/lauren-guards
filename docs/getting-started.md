@@ -4,7 +4,7 @@ This guide builds a small but complete API that requires JWT authentication and 
 
 ## Prerequisites
 
-- Python 3.11+ (3.11, 3.12, 3.13, and 3.14 are supported)
+- Python 3.11+ (3.11, 3.12, 3.13, 3.14, and 3.15 are supported)
 - The `lauren` web framework
 - `pyjwt` and `cryptography` for JWT support
 

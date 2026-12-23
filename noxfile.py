@@ -13,7 +13,7 @@ import shutil
 import nox
 
 PRIMARY_PYTHON = "3.12"
-SUPPORTED_PYTHONS = ["3.11", "3.12", "3.13", "3.14"]
+SUPPORTED_PYTHONS = ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
 nox.options.default_venv_backend = "uv"
 nox.options.reuse_venv = "yes"

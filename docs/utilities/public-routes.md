@@ -43,7 +43,8 @@ class ApiController:
 
 - A guard at the same level as `@public` was asked for explicitly, so the contradiction denies
   rather than opens the route.
-- [`csrf`](../cross-cutting/csrf.md) and [`ip_allowlist`](../cross-cutting/ip-allowlist.md) always run.
+- [`csrf`](../cross-cutting/csrf.md), [`ip_allowlist`](../cross-cutting/ip-allowlist.md) and
+  [`origin_allowlist`](../cross-cutting/origin-allowlist.md) always run.
   They do not depend on who the caller is.
 - `request.state.user` is not set on a public route, even if the client sent a valid credential.
 

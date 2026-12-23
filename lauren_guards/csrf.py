@@ -32,7 +32,8 @@ Limits worth knowing:
   prefix (``cookie_name="__Host-csrf"``, ``Secure``, ``Path=/``, no
   ``Domain``) so browsers refuse such cookies.
 * A WebSocket upgrade is a ``GET`` and browsers cannot add headers to it, so
-  this guard does not protect gateways. Check ``Origin`` there.
+  this guard does not protect gateways. Use
+  :func:`~lauren_guards.origin_allowlist` there.
 * ``@public`` does not lift this guard: a public route can still change state.
 
 Use this as a controller-level guard on any endpoint that authenticates
