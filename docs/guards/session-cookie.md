@@ -8,7 +8,7 @@
 def session_cookie(
     *,
     store: SessionStore,
-    secret: str | bytes,
+    secret: str | bytes | Sequence[str | bytes],
     cookie_name: str = "lauren_session",
     user_builder: Callable[[Session], AuthUser | None] | None = None,
     realm: str = "lauren",
@@ -20,7 +20,7 @@ def session_cookie(
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `store` | `SessionStore` | — | Session backend (e.g. `InMemorySessionStore`). |
-| `secret` | `str \| bytes` | — | HMAC signing key for the cookie value (see `sign_cookie`/`verify_cookie`). |
+| `secret` | `str \| bytes`, or a sequence of them | — | HMAC signing key for the cookie value (see `sign_cookie`/`verify_cookie`). A sequence [rotates](#rotating-the-secret) it. |
 | `cookie_name` | `str` | `"lauren_session"` | Cookie to read the session id from. |
 | `user_builder` | callable \| `None` | `None` | `(Session) -> AuthUser \| None`. Default builds from `session.user_id` plus `session.data["roles"]`/`["scopes"]`. |
 | `realm` | `str` | `"lauren"` | Surfaced in error responses. |
@@ -77,7 +77,19 @@ adds CSRF mitigation.
   Reusing an id that existed before login lets whoever planted it share the session.
 - Log out by deleting the session from the store. Removing only the cookie leaves the session valid.
 - Pair the guard with [csrf](../cross-cutting/csrf.md) on routes that change state.
-- A cross-site page can open a WebSocket with the user's cookies. On a gateway, check `Origin` as well.
+- A cross-site page can open a WebSocket with the user's cookies. On a gateway, add [`origin_allowlist`](../cross-cutting/origin-allowlist.md).
+
+## Rotating the secret
+
+Replacing the secret logs everybody out. To avoid that, pass the new secret followed by the old one,
+to the guard and to `sign_cookie`. The first one signs, all of them verify:
+
+```python
+secrets = [os.environ["SESSION_SECRET"], "the-previous-secret"]
+RotatingGuard = session_cookie(store=store, secret=secrets)
+```
+
+Remove the old secret once the sessions it signed have expired. If it leaked, remove it at once.
 
 ## How the guard validates requests
 
@@ -85,7 +97,8 @@ On each request the guard reads the `cookie_name` cookie, verifies its HMAC
 signature with `secret`, looks up the `Session` in `store`, and checks it is
 not expired. It then builds the `AuthUser` via `user_builder` (default:
 `session.user_id` plus `session.data["roles"]`/`["scopes"]`) and stores it on
-`request.state.user`.
+`request.state.user`. If the store raises, the guard answers 503 rather than 401, so an outage
+does not look like a logout.
 
 See [Sessions](../utilities/sessions.md) for the `SessionStore` protocol
 and cookie utilities.

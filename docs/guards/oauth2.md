@@ -58,8 +58,9 @@ response's `active` field is not the JSON value `true`, the guard rejects with 4
 success it stamps `AuthUser` (`credential_type="oauth2"`) on
 `request.state.user`.
 
-Failed introspection calls (5xx, malformed JSON, non-object responses)
-are wrapped as `UnauthorizedError`. Successful introspection results are
+If the call gives no verdict (server unreachable, error status, a body that is not
+a JSON object), the guard answers 503: the token was never judged, and a 401 would make
+clients throw away a good one. Successful introspection results are
 cached per token for `cache_seconds` so repeated requests with the same
 token don't hammer the auth server. Tokens are cached by digest, and rejected
 tokens are kept apart so that a flood of them cannot evict valid ones.

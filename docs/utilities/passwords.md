@@ -88,6 +88,24 @@ Parameters (all keyword-only, all optional):
 Argon2id is memory-hard (resists GPU/ASIC attacks) and is OWASP's
 recommendation for new applications.
 
+## Upgrading stored hashes
+
+Raising `rounds` or the argon2 costs affects new hashes only. The password is known only while
+somebody logs in, so upgrade the stored hash then:
+
+```python
+current = BcryptHasher(rounds=12)
+stored = BcryptHasher(rounds=10).hash("hunter2")
+
+if current.verify("hunter2", stored) and current.needs_rehash(stored):
+    stored = current.hash("hunter2")  # and save it
+
+assert not current.needs_rehash(stored)
+```
+
+Both hashers have `needs_rehash`. It is not part of the `PasswordHasher` protocol, so existing
+custom hashers stay valid.
+
 ## `generate_token(length=32)`
 
 URL-safe, cryptographically secure random token (wraps

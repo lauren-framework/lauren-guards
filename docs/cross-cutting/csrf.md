@@ -81,7 +81,7 @@ def with_csrf_cookie(response: Response) -> Response:
   matching header. The `__Host-` prefix makes browsers refuse that. It requires `Secure`, `Path=/`
   and no `Domain`, so it needs HTTPS.
 - The guard does **not** protect WebSocket gateways: an upgrade is a `GET`, and browsers cannot add
-  headers to it. Check `Origin` there.
+  headers to it. Use [`origin_allowlist`](origin-allowlist.md) there.
 - [`@public`](../utilities/public-routes.md) does not lift this guard.
 
 ## When to use it

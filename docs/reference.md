@@ -160,7 +160,8 @@ def oauth2_introspection(
 | `realm` | `str` | `"lauren"` | Surfaced in error responses. |
 | `timeout_seconds` | `float` | `5.0` | HTTP timeout for the introspection call. |
 
-The response's `active` field must be `True`; `credential_type` is `"oauth2"`.
+The response's `active` field must be `True`; `credential_type` is `"oauth2"`. A call
+without a verdict (server unreachable, error status, no JSON object) answers 503.
 
 ### `session_cookie(*, store, secret, cookie_name, user_builder, realm)`
 
@@ -170,7 +171,7 @@ Loads sessions from a signed cookie.
 def session_cookie(
     *,
     store: SessionStore,
-    secret: str | bytes,
+    secret: str | bytes | Sequence[str | bytes],
     cookie_name: str = "lauren_session",
     user_builder: Callable[[Session], AuthUser | None] | None = None,
     realm: str = "lauren",
@@ -180,12 +181,12 @@ def session_cookie(
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `store` | `SessionStore` | — | Session backend (e.g. `InMemorySessionStore`). |
-| `secret` | `str \| bytes` | — | HMAC key for the cookie signature. |
+| `secret` | `str \| bytes`, or a sequence | — | HMAC key for the cookie signature. `[new, old]` rotates it: all verify. |
 | `cookie_name` | `str` | `"lauren_session"` | Cookie to read. |
 | `user_builder` | callable \| `None` | `None` | `(Session) -> AuthUser \| None`. Default reads `session.user_id` and `session.data["roles"]`/`["scopes"]`. |
 | `realm` | `str` | `"lauren"` | Surfaced in error responses. |
 
-`credential_type` is `"session"`.
+`credential_type` is `"session"`. A store that raises answers 503.
 
 ---
 
@@ -272,6 +273,21 @@ ip_allowlist(allow=["10.0.0.0/8", "127.0.0.1"])
 ip_allowlist(allow=["10.0.0.0/8"], trusted_proxies=["100.64.0.0/10"])
 ```
 
+### `origin_allowlist(*, allow, allow_missing)`
+
+Accepts WebSocket upgrades and unsafe HTTP methods only from the listed origins.
+
+```python
+def origin_allowlist(*, allow: Iterable[str], allow_missing: bool = False) -> type: ...
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `allow` | iterable | — | Exact origins such as `"https://app.example.com"`. At least one required. |
+| `allow_missing` | `bool` | `False` | Accept requests without an `Origin` header. |
+
+See [Origin Allowlist](cross-cutting/origin-allowlist.md).
+
 ---
 
 ## Principal Record
@@ -351,12 +367,13 @@ Expired sessions are removed when read and swept while new ones are created.
 ### `sign_cookie(session_id, *, secret) -> str`
 
 Returns `"<id>.<hex-hmac-sha256>"`. Raises `ValueError` if the id contains
-`.` or the secret is empty.
+`.` or the secret is empty. Given several secrets, the first one signs.
 
 ### `verify_cookie(value, *, secret) -> str | None`
 
 Constant-time HMAC verification. Returns the session id on success,
-`None` on tamper/format errors. An empty secret raises `ValueError`.
+`None` on tamper/format errors. An empty secret raises `ValueError`. Given
+several secrets, any of them may have signed the value.
 
 ---
 
@@ -376,11 +393,12 @@ class PasswordHasher(Protocol):
 
 Requires: `pip install "lauren-guards[bcrypt]"`. `rounds` must be 4–31.
 `hash` raises `ValueError` for passwords over 72 UTF-8 bytes.
+`needs_rehash(hashed)` tells whether a hash was made with other settings.
 
 ### `Argon2Hasher(*, time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)`
 
 Requires: `pip install "lauren-guards[argon2]"`. Defaults follow the OWASP
-cheat sheet.
+cheat sheet. Also has `needs_rehash(hashed)`.
 
 ### `generate_token(length=32) -> str`
 
@@ -399,8 +417,8 @@ Metadata key constant: `"lauren-guards.authentication.is_public"`.
 ### `@public`
 
 Decorator for a handler or controller. Lifts the inherited authentication and
-authorization guards of this package; guards at the same level, `csrf` and
-`ip_allowlist` still run. See [Public routes](utilities/public-routes.md).
+authorization guards of this package; guards at the same level, `csrf`,
+`ip_allowlist` and `origin_allowlist` still run. See [Public routes](utilities/public-routes.md).
 
 ---
 

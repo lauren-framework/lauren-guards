@@ -18,6 +18,9 @@ The guard:
 5. Caches the response for a configurable TTL so a hot route doesn't
    hammer the introspection endpoint.
 
+A call that yields no verdict (server down, error status, a body that is not
+a JSON object) answers 503: the token was never judged.
+
 The guard requires ``httpx`` (``pip install lauren-guards[http]``).
 
 Production rule of thumb: if your tokens are JWTs, use
@@ -36,7 +39,7 @@ from hashlib import sha256
 from typing import Any
 
 from lauren import ExecutionContext, Scope, injectable
-from lauren.exceptions import UnauthorizedError
+from lauren.exceptions import ServiceUnavailableError, UnauthorizedError
 
 from ._common import (
     AuthUser,
@@ -157,6 +160,11 @@ def oauth2_introspection(
             challenge=_bearer_challenge(cfg_realm, challenge_error),
         )
 
+    def _unavailable(exc: Exception) -> ServiceUnavailableError:
+        """The token was not judged, so telling the client it is bad would be wrong."""
+        logger.warning("token introspection failed; answering 503: %r", exc)
+        return ServiceUnavailableError("token introspection is unavailable")
+
     async def _introspect(token: str) -> dict[str, Any]:
         digest = sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
         if cfg_cache_seconds > 0:
@@ -169,16 +177,22 @@ def oauth2_introspection(
         # Network call.
         import httpx
 
-        async with httpx.AsyncClient(timeout=cfg_timeout) as client:
-            resp = await client.post(
-                cfg_url,
-                data={"token": token},
-                auth=(cfg_client_id, cfg_client_secret),
-            )
-        resp.raise_for_status()
-        payload = resp.json()
+        try:
+            async with httpx.AsyncClient(timeout=cfg_timeout) as client:
+                resp = await client.post(
+                    cfg_url,
+                    data={"token": token},
+                    auth=(cfg_client_id, cfg_client_secret),
+                )
+            resp.raise_for_status()
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise _unavailable(exc) from exc
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise _unavailable(exc) from exc
         if not isinstance(payload, dict):
-            raise _401("introspection response is not an object")
+            raise _unavailable(TypeError("response is not a JSON object"))
 
         if cfg_cache_seconds > 0:
             active = payload.get("active") is True
@@ -209,9 +223,10 @@ def oauth2_introspection(
 
         try:
             payload = await _introspect(token)
-        except UnauthorizedError:
+        except ServiceUnavailableError:
             raise
         except Exception as exc:
+            # For example a token that cannot be encoded: the client's fault.
             logger.warning("token introspection failed; answering 401", exc_info=exc)
             raise _401("introspection failed", error=type(exc).__name__) from exc
 
