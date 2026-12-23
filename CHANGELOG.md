@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- Python 3.15 support.
+- `origin_allowlist`, a guard for the `Origin` header. Until now the documentation told you to check
+  it yourself on WebSocket gateways that authenticate by cookie; without it any website can open
+  such a socket as the logged-in user.
+- `session_cookie`, `sign_cookie` and `verify_cookie` accept a sequence of secrets. The first signs
+  and all verify, so the secret can be rotated without logging everybody out.
+- `BcryptHasher.needs_rehash` and `Argon2Hasher.needs_rehash`, to upgrade stored hashes at login.
+
+### Changed
+
+- `oauth2_introspection` answers 503 instead of 401 when the call gives no verdict (server
+  unreachable, error status, no JSON object). Clients that treat 401 as "log in again" no longer
+  discard good tokens during an outage of the authorization server.
+- `session_cookie` answers 503 instead of 500 when the session store raises.
+
+### Fixed
+
+- `Argon2Hasher.verify` raised for some malformed hashes; it returns `False` as documented.
+
 ## [0.2.0] - 2026-12-22
 
 **Before upgrading:** search your code for `@public`. It had no effect before; those routes now become
@@ -121,7 +144,8 @@ you use `ip_allowlist` with `trusted_proxies`, `oauth2_introspection`, or string
 - `IS_PUBLIC_KEY` constant and `@public` decorator — opt-out metadata key for routes that bypass all guards.
 - All guard factories return `@injectable(scope=Scope.SINGLETON)` classes so the DI container manages their lifecycle.
 
-[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/lauren-framework/lauren-guards/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/lauren-framework/lauren-guards/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/lauren-framework/lauren-guards/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lauren-framework/lauren-guards/releases/tag/v0.1.0

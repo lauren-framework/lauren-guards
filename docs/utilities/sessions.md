@@ -79,6 +79,8 @@ assert verify_cookie("tampered.value", secret=secret) is None
 - `verify_cookie(value, *, secret) -> str | None` — returns the original
   value on success, `None` on tamper / wrong secret / malformed input.
   An empty secret raises `ValueError`.
+- Both accept a list of secrets for
+  [rotation](../guards/session-cookie.md#rotating-the-secret): the first signs, all verify.
 
 ## Tying it together: `session_cookie`
 

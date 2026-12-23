@@ -5,7 +5,7 @@
   <h1><i>lauren-guards</i></h1>
 </div>
 <p align="center">
-    <em>lauren-guards: authentication and authorization guards for the <a href="https://lauren-py.dev">lauren</a> web framework &mdash; Basic, Bearer, JWT, OAuth 2.0 introspection, API keys, sessions, roles, scopes, CSRF and IP allowlists.</em>
+    <em>lauren-guards: authentication and authorization guards for the <a href="https://lauren-py.dev">lauren</a> web framework &mdash; Basic, Bearer, JWT, OAuth 2.0 introspection, API keys, sessions, roles, scopes, CSRF, IP and Origin allowlists.</em>
 </p>
 <p align="center">
 <a href="https://github.com/lauren-framework/lauren-guards/actions/workflows/ci.yml?query=branch%3Amain">
@@ -48,7 +48,8 @@
 Every guard is a factory: call it with your configuration, pass the class it returns to
 `@use_guards(...)`. The package is built on these rules:
 
-* **Fail closed.** A missing, malformed or unverifiable credential is a 401; an unusable
+* **Fail closed.** A missing, malformed or rejected credential is a 401, one that could not be
+  checked because of an outage is a 503; an unusable
   configuration (empty secret, wrong key type) fails when the factory is called.
 * **You own the lookup.** Guards parse and verify the transport; your `verify` callable
   decides who the caller is.
@@ -62,8 +63,9 @@ Every guard is a factory: call it with your configuration, pass the class it ret
 * **Six authentication guards**: HTTP Basic, Bearer, API key, JWT (HMAC, RSA, EC; static key
   or JWKS with rotation), OAuth 2.0 introspection (RFC 7662), signed session cookie.
 * **Three authorization guards**: `require_authenticated`, `require_roles`, `require_scopes`.
-* **Two cross-cutting guards**: `csrf` (double-submit cookie) and `ip_allowlist` (CIDR ranges,
-  `X-Forwarded-For` only from proxies you trust).
+* **Three cross-cutting guards**: `csrf` (double-submit cookie), `ip_allowlist` (CIDR ranges,
+  `X-Forwarded-For` only from proxies you trust) and `origin_allowlist` (which websites may open
+  your WebSockets).
 * **HTTP and WebSocket**: the same guard class protects a controller or a gateway.
 * **Password hashing**: `BcryptHasher` and `Argon2Hasher` behind one `PasswordHasher` protocol.
 * **Sessions**: `InMemorySessionStore` plus a three-method `SessionStore` protocol for Redis or
@@ -72,7 +74,7 @@ Every guard is a factory: call it with your configuration, pass the class it ret
 
 ## Requirements
 
-Python 3.11 to 3.14 and [lauren](https://pypi.org/project/lauren) 1.12.0 or newer.
+Python 3.11 to 3.15 and [lauren](https://pypi.org/project/lauren) 1.12.0 or newer.
 
 ## Installation
 
@@ -169,6 +171,7 @@ $ curl -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/items/admin -H "Au
 | `require_scopes` | Scope checks: all listed scopes, or any with `require_all=False`. | |
 | `csrf` | State-changing routes behind cookie authentication. | |
 | `ip_allowlist` | Routes reachable only from known networks. | |
+| `origin_allowlist` | WebSocket gateways authenticated by cookie. | |
 
 Guards run in the order they are listed, controller guards before handler guards, so put
 authentication before authorization.
@@ -275,7 +278,8 @@ class AccountController:
         return {"ok": True}
 ```
 
-Create a new session at every login and delete the old one; never promote an existing id.
+Create a new session at every login and delete the old one; never promote an existing id. To rotate
+`SESSION_SECRET` without logging everybody out, pass `[new, old]` as `secret=`.
 
 ## IP allowlist
 
@@ -296,14 +300,24 @@ resolves proxies through Lauren's `ProxyConfig`, leave `trusted_proxies` empty.
 
 `@public` lifts this package's authentication and authorization guards that a handler inherits
 from its controller, module or application. Guards attached to the same handler still run, and
-so do `csrf` and `ip_allowlist`. Custom guards can honour it with
+so do `csrf`, `ip_allowlist` and `origin_allowlist`. Custom guards can honour it with
 `ctx.get_metadata(IS_PUBLIC_KEY, False)`.
 
 ## WebSockets
 
 All guards except `csrf` work on a `@ws_controller` and run before the connection is accepted.
 Browsers send cookies with cross-site WebSocket upgrades and cannot add headers to them, so a
-gateway authenticated by cookie must also check the `Origin` header.
+gateway authenticated by cookie also needs `origin_allowlist`:
+
+```python
+from lauren import ws_controller
+from lauren_guards import origin_allowlist
+
+
+@use_guards(origin_allowlist(allow=["https://app.example.com"]), SessionGuard)
+@ws_controller("/ws")
+class NotificationsGateway: ...
+```
 
 ## Contributing
 

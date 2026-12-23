@@ -61,6 +61,7 @@ nav:
   - Cross-cutting:
     - CSRF: cross-cutting/csrf.md
     - IP Allowlist: cross-cutting/ip-allowlist.md
+    - Origin Allowlist: cross-cutting/origin-allowlist.md
   - Utilities:
     - Password Hashing: utilities/passwords.md
     - Sessions: utilities/sessions.md

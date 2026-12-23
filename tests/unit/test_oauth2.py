@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
-from lauren.exceptions import UnauthorizedError
+from lauren.exceptions import ServiceUnavailableError, UnauthorizedError
 
 from lauren_guards import oauth2_introspection
 from tests.conftest import build_request, make_ctx
@@ -175,7 +175,7 @@ class TestOauth2Failures:
             with pytest.raises(UnauthorizedError):
                 await guard.can_activate(make_ctx(req))
 
-    async def test_introspection_5xx_wrapped_as_unauthorized(self, monkeypatch):
+    async def test_introspection_5xx_answers_503(self, monkeypatch):
         Guard = oauth2_introspection(
             introspection_url="https://auth.example.com/introspect",
             client_id="rs",
@@ -188,7 +188,7 @@ class TestOauth2Failures:
             patched_httpx(
                 monkeypatch, lambda r: httpx.Response(500, json={"error": "boom"})
             ),
-            pytest.raises(UnauthorizedError),
+            pytest.raises(ServiceUnavailableError),
         ):
             await guard.can_activate(make_ctx(req))
 
@@ -205,7 +205,7 @@ class TestOauth2Failures:
             patched_httpx(
                 monkeypatch, lambda r: httpx.Response(200, json=["not", "an", "object"])
             ),
-            pytest.raises(UnauthorizedError),
+            pytest.raises(ServiceUnavailableError),
         ):
             await guard.can_activate(make_ctx(req))
 

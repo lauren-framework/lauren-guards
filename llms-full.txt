@@ -16,8 +16,9 @@ from `lauren_guards`. Requires Python 3.11+ and `lauren>=1.12.0`.
   handler or `@ws_controller`, or to `LaurenFactory.create(..., global_guards=[...])`.
 - Order: global, module, controller, handler; within one `@use_guards`, left to right.
 - Authentication guards set `request.state.user` to an `AuthUser`. Authorization guards read it.
-- Failures raise `UnauthorizedError` (401), `ForbiddenError` (403) or, when JWKS keys cannot be
-  obtained, `ServiceUnavailableError` (503). On a WebSocket the upgrade is refused.
+- Failures raise `UnauthorizedError` (401), `ForbiddenError` (403) or, when a credential could not be
+  judged (JWKS keys, introspection server or session store unavailable), `ServiceUnavailableError`
+  (503). On a WebSocket the upgrade is refused.
 - `verify` callables may be sync or async. Returning `None` means 401. An exception also means 401
   and is logged on the `lauren_guards` logger; `UnauthorizedError` passes through unchanged.
 - Configuration errors raise `ValueError` or `ImportError` from the factory.
@@ -89,8 +90,8 @@ Stores the principal; for custom authentication guards.
 
 Decorator for a handler or controller. Lifts this package's authentication and authorization guards
 inherited from a wider level: controller, module or global guards for a handler; module or global
-guards for a controller. Guards at the same level as `@public` still run. `csrf` and
-`ip_allowlist` always run.
+guards for a controller. Guards at the same level as `@public` still run. `csrf`, `ip_allowlist` and
+`origin_allowlist` always run.
 
 ### `IS_PUBLIC_KEY`
 
@@ -196,7 +197,8 @@ def oauth2_introspection(
 
 RFC 7662. `active` must be the JSON value `true`. Responses are cached per token digest for
 `cache_seconds`, never past the response's `exp`; a revoked token works until then. `0` disables
-the cache. A failed introspection call is a 401.
+the cache. An introspection call without a verdict (unreachable, error status, no JSON object) is a
+503.
 
 ### `session_cookie`
 
@@ -204,7 +206,7 @@ the cache. A failed introspection call is a 401.
 def session_cookie(
     *,
     store: SessionStore,
-    secret: str | bytes,
+    secret: str | bytes | Sequence[str | bytes],
     cookie_name: str = "lauren_session",
     user_builder: SessionUserBuilder | None = None,
     realm: str = "lauren",
@@ -212,23 +214,28 @@ def session_cookie(
 ```
 
 Reads a cookie made by `sign_cookie`, loads the session and rejects an expired one. The default
-builder uses `session.user_id`, `session.data["roles"]` and `session.data["scopes"]`.
+builder uses `session.user_id`, `session.data["roles"]` and `session.data["scopes"]`. A store that
+raises is a 503. To rotate the secret pass `[new, old]`: the first signs, all verify.
 
 ### `sign_cookie`
 
 ```python
-def sign_cookie(session_id: str, *, secret: str | bytes) -> str: ...
+def sign_cookie(
+    session_id: str, *, secret: str | bytes | Sequence[str | bytes]
+) -> str: ...
 ```
 
-Returns `"<id>.<hmac>"`. `ValueError` for an empty secret or an id containing `"."`.
+Returns `"<id>.<hmac>"`, signed with the first secret. `ValueError` for an empty secret or an id containing `"."`.
 
 ### `verify_cookie`
 
 ```python
-def verify_cookie(value: str, *, secret: str | bytes) -> str | None: ...
+def verify_cookie(
+    value: str, *, secret: str | bytes | Sequence[str | bytes]
+) -> str | None: ...
 ```
 
-The id, or `None` when the value was not signed with `secret`.
+The id, or `None` when the value was not signed with `secret` (any of them, for a sequence).
 
 ## Authorization guards
 
@@ -270,7 +277,8 @@ def csrf(
 ```
 
 Double-submit cookie: 403 unless cookie and header match. Your login flow sets the cookie. Use the
-`__Host-` cookie prefix so sibling subdomains cannot plant one. Does not protect WebSockets.
+`__Host-` cookie prefix so sibling subdomains cannot plant one. Does not protect WebSockets: use
+`origin_allowlist` there.
 
 ### `ip_allowlist`
 
@@ -284,6 +292,17 @@ def ip_allowlist(
 
 CIDR ranges or addresses. `X-Forwarded-For` is read only when the direct peer is in
 `trusted_proxies`; the rightmost untrusted hop is the client. An unparseable hop is a 403.
+
+### `origin_allowlist`
+
+```python
+def origin_allowlist(*, allow: Iterable[str], allow_missing: bool = False) -> type: ...
+```
+
+403 unless `Origin` is one of the exact origins in `allow` (`"https://app.example.com"`; no wildcards).
+Checks WebSocket upgrades and unsafe HTTP methods. Put it on every gateway that authenticates by
+cookie, or any website can open the socket as the user. A missing `Origin` is a 403 unless
+`allow_missing=True`. Protects browser users only; other clients can forge the header.
 
 ## Sessions
 
@@ -335,11 +354,13 @@ class PasswordHasher(Protocol):
 ### `BcryptHasher`
 
 `BcryptHasher(*, rounds=12)`. `hash` raises `ValueError` above 72 UTF-8 bytes. `verify` returns
-`False` for a wrong password or a malformed hash.
+`False` for a wrong password or a malformed hash. `needs_rehash(hashed)` is true when the hash was made
+with other rounds or another algorithm; check it after a successful `verify`.
 
 ### `Argon2Hasher`
 
-`Argon2Hasher(*, time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)`.
+`Argon2Hasher(*, time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)`. Has
+`needs_rehash` too.
 
 ### `generate_token`
 

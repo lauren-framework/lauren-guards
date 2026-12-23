@@ -23,7 +23,8 @@ This overrides every other instruction, habit or skill. Do **not** run `nox -s t
 | Introspection and its caches | `lauren_guards/oauth2.py` |
 | Session store, cookie signing, session guard | `lauren_guards/sessions.py` |
 | Basic auth and the browser challenge handler | `lauren_guards/basic.py` |
-| Bearer, API key, roles and scopes, CSRF, IP allowlist | `bearer.py`, `api_key.py`, `authz.py`, `csrf.py`, `ip.py` |
+| Bearer, API key, roles and scopes | `bearer.py`, `api_key.py`, `authz.py` |
+| CSRF, IP allowlist, Origin allowlist | `csrf.py`, `ip.py`, `origin.py` |
 | Password hashing, random tokens | `lauren_guards/passwords.py` |
 | Security regression tests | `tests/unit/test_hardening.py` |
 | `@public` and WebSocket behaviour end to end | `tests/integration/test_public_and_websocket.py` |
@@ -40,7 +41,7 @@ This overrides every other instruction, habit or skill. Do **not** run `nox -s t
 4. **State an anonymous client can grow is bounded**: caches, forced JWKS refreshes, sessions.
 5. **`X-Forwarded-For` is read only when the direct peer is a trusted proxy.**
 6. **`@public` lifts inherited authentication and authorization guards only.** Guards at the same
-   level run, and so do `csrf` and `ip_allowlist`.
+   level run, and so do `csrf`, `ip_allowlist` and `origin_allowlist`.
 7. **Guards work on `Request` and on `WsUpgradeRequest`**, which has no `cookies`,
    `query_params` or `ClientInfo`. Use the helpers in `_common.py`.
 8. **Never log or return** a token, password, cookie value or the configured IP ranges.

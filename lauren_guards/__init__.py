@@ -11,7 +11,8 @@ production service eventually needs:
   :func:`require_authenticated`, :func:`require_roles`,
   :func:`require_scopes`.
 * **Cross-cutting** —
-  :func:`csrf` (double-submit-cookie), :func:`ip_allowlist`.
+  :func:`csrf` (double-submit-cookie), :func:`ip_allowlist`,
+  :func:`origin_allowlist`.
 * **Utilities** — :class:`AuthUser` (the principal record),
   :class:`BcryptHasher` / :class:`Argon2Hasher` for password hashing,
   :class:`InMemorySessionStore` (+ :class:`SessionStore` Protocol),
@@ -50,6 +51,7 @@ from .csrf import csrf
 from .ip import ip_allowlist
 from .jwt import jwt_bearer
 from .oauth2 import oauth2_introspection
+from .origin import origin_allowlist
 from .passwords import (
     Argon2Hasher,
     BcryptHasher,
@@ -82,9 +84,9 @@ def public(f: _T) -> _T:
     Lifts this package's authentication and authorization guards inherited
     from a wider level: controller, module or global guards for a handler;
     module or global guards for a controller. Guards attached at the same
-    level as ``@public`` still run, and so do :func:`csrf` and
-    :func:`ip_allowlist`, which do not depend on who the caller is. Custom
-    guards opt in by checking ``ctx.get_metadata(IS_PUBLIC_KEY, False)``.
+    level as ``@public`` still run, and so do :func:`csrf`,
+    :func:`ip_allowlist` and :func:`origin_allowlist`, which do not depend on
+    who the caller is. Custom guards opt in by checking ``ctx.get_metadata(IS_PUBLIC_KEY, False)``.
     """
     f = _set_metadata(IS_PUBLIC_KEY, True)(f)
     return use_guards(NullGuard)(f)
@@ -121,6 +123,7 @@ __all__ = [
     # Cross-cutting
     "csrf",
     "ip_allowlist",
+    "origin_allowlist",
     # Sessions
     "Session",
     "SessionStore",

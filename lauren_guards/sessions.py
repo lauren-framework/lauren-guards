@@ -49,13 +49,17 @@ from __future__ import annotations
 
 import hmac
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Any, Protocol, runtime_checkable
 
 from lauren import ExecutionContext, Scope, injectable
-from lauren.exceptions import UnauthorizedError
+from lauren.exceptions import (
+    HTTPError,
+    ServiceUnavailableError,
+    UnauthorizedError,
+)
 
 from ._common import (
     AuthUser,
@@ -77,14 +81,19 @@ from .passwords import generate_token
 _SEP = "."
 
 
-def _signing_key(secret: str | bytes) -> bytes:
+# One secret, or the current one followed by retired ones that still verify.
+Secret = str | bytes | Sequence[str | bytes]
+
+
+def _signing_keys(secret: Secret) -> tuple[bytes, ...]:
     """``secret`` as bytes; an empty one would let anybody forge a cookie."""
-    if not secret:
+    secrets = (secret,) if isinstance(secret, (str, bytes)) else tuple(secret)
+    if not secrets or not all(secrets):
         raise ValueError("the session signing secret must not be empty")
-    return secret.encode("utf-8") if isinstance(secret, str) else secret
+    return tuple(s.encode("utf-8") if isinstance(s, str) else s for s in secrets)
 
 
-def sign_cookie(session_id: str, *, secret: str | bytes) -> str:
+def sign_cookie(session_id: str, *, secret: Secret) -> str:
     """Return ``"<id>.<sig>"`` where ``<sig>`` is the HMAC of ``id``.
 
     The application's login flow calls this after creating a session
@@ -93,32 +102,35 @@ def sign_cookie(session_id: str, *, secret: str | bytes) -> str:
     on every request.
 
     The HMAC is keyed on a server-side secret so a client who guesses
-    a session id can't forge a valid cookie without it. Rotate the
-    secret to invalidate every active cookie.
+    a session id can't forge a valid cookie without it. Given several
+    secrets, the first one signs.
     """
-    key = _signing_key(secret)
+    key = _signing_keys(secret)[0]
     if _SEP in session_id:
         raise ValueError(f"session_id must not contain {_SEP!r}; got {session_id!r}")
     sig = hmac.new(key, session_id.encode("utf-8"), sha256).hexdigest()
     return f"{session_id}{_SEP}{sig}"
 
 
-def verify_cookie(value: str, *, secret: str | bytes) -> str | None:
+def verify_cookie(value: str, *, secret: Secret) -> str | None:
     """Return the session id if the signature matches; ``None`` otherwise.
 
     Constant-time comparison via :func:`hmac.compare_digest` prevents
-    timing attacks against the signature.
+    timing attacks against the signature. Given several secrets, a
+    signature by any of them is accepted.
     """
-    key = _signing_key(secret)
+    keys = _signing_keys(secret)
     session_id, sep, sig = value.rpartition(_SEP)
     if not sep:
         return None
     raw_id = session_id.encode("utf-8", "surrogatepass")
-    expected = hmac.new(key, raw_id, sha256).hexdigest()
     # Compare bytes: compare_digest() raises on non-ASCII strings, which any
     # client can put in a cookie.
-    if hmac.compare_digest(sig.encode("utf-8", "surrogatepass"), expected.encode()):
-        return session_id
+    raw_sig = sig.encode("utf-8", "surrogatepass")
+    for key in keys:
+        expected = hmac.new(key, raw_id, sha256).hexdigest()
+        if hmac.compare_digest(raw_sig, expected.encode()):
+            return session_id
     return None
 
 
@@ -243,7 +255,7 @@ SessionUserBuilder = Callable[[Session], Awaitable[AuthUser | None] | AuthUser |
 def session_cookie(
     *,
     store: SessionStore,
-    secret: str | bytes,
+    secret: Secret,
     cookie_name: str = "lauren_session",
     user_builder: SessionUserBuilder | None = None,
     realm: str = "lauren",
@@ -257,8 +269,10 @@ def session_cookie(
         :class:`InMemorySessionStore` for development; a Redis-backed
         store in production.
     secret:
-        HMAC key for signing/verifying the cookie value. Rotate to
-        invalidate every active cookie.
+        HMAC key for verifying the cookie value. To rotate it without
+        logging everybody out, pass ``[new, old]`` here and to
+        :func:`sign_cookie`, and drop ``old`` once its sessions have
+        expired. Replacing it outright invalidates every active cookie.
     cookie_name:
         Cookie to read from the request. Default ``"lauren_session"``.
     user_builder:
@@ -270,10 +284,9 @@ def session_cookie(
         Surfaced in error responses.
     """
     cfg_store = store
-    cfg_secret = secret
+    cfg_secret = _signing_keys(secret)  # reject an unusable secret at startup
     cfg_cookie_name = cookie_name
     cfg_realm = realm
-    _signing_key(cfg_secret)  # reject an unusable secret at startup
 
     if user_builder is None:
 
@@ -308,7 +321,14 @@ def session_cookie(
                 detail={"realm": cfg_realm},
             )
 
-        sess = await cfg_store.get(session_id)
+        try:
+            sess = await cfg_store.get(session_id)
+        except HTTPError:
+            raise
+        except Exception as exc:
+            # The session was not judged: a 401 would log the user out.
+            logger.warning("session store failed; answering 503", exc_info=exc)
+            raise ServiceUnavailableError("session store is unavailable") from exc
         # Checked here as well: a custom store may leave expiry to its backend.
         if sess is None or _expired(sess):
             raise UnauthorizedError(
